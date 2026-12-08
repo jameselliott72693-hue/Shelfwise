@@ -156,7 +156,7 @@ function view(origin, result) {
         <a href="#drive">Gas</a>
       </nav>
     </div>
-    <p class="disclaimer">Shelf lines are Triad estimates as of ${esc(PRICE_AS_OF_LABEL)} unless a tag says your receipt, a community date, or an ad date. Weekly ads older than 7 days are marked expired and left out of the total. Gas is the latest EIA weekly price on this phone. Fees are published estimates. Nothing is scraped.</p>
+    <p class="disclaimer">Shelf lines are Triad estimates as of ${esc(PRICE_AS_OF_LABEL)} unless a tag shows a weekly ad date, your receipt, or a community date. An ad past its sale date is marked expired and left out of the total. Gas is the latest EIA weekly price on this phone. Fees are published estimates. Nothing is scraped.</p>
     <div class="layout">
       <section class="results" id="results">
         ${winnerCard(origin, result)}
@@ -289,7 +289,7 @@ function whyText(origin, result) {
   if (winner.receiptCount) used.push(`${winner.receiptCount} from your receipts`);
   if (winner.communityCount) used.push(`${winner.communityCount} community price${winner.communityCount === 1 ? "" : "s"}`);
   if (winner.ads) used.push(`${winner.ads} ad estimate${winner.ads === 1 ? "" : "s"}`);
-  if (winner.expiredAds) parts.push(`${winner.expiredAds} weekly ad${winner.expiredAds === 1 ? " is" : "s are"} older than 7 days, so ${winner.expiredAds === 1 ? "it is" : "they are"} not in the shelf.`);
+  if (winner.expiredAds) parts.push(`${winner.expiredAds} weekly ad${winner.expiredAds === 1 ? " is" : "s are"} past ${winner.expiredAds === 1 ? "its" : "their"} sale date, so ${winner.expiredAds === 1 ? "it is" : "they are"} not in the shelf.`);
   if (winner.cards) used.push(`${winner.cards} store-brand card cut${winner.cards === 1 ? "" : "s"}`);
   if (winner.yours) used.push(`${winner.yours} price${winner.yours === 1 ? "" : "s"} you edited`);
   if (used.length) parts.push(`The shelf includes ${used.join(", ")}.`);
@@ -478,7 +478,7 @@ function detailCard(origin, result) {
           <button type="button" class="button" data-action="fill-store-brand">Use store brand for missing items</button>
         </div>
       ` : ""}
-      ${store.expiredAds ? `<p class="hint">${store.expiredAds} weekly ad${store.expiredAds === 1 ? "" : "s"} older than 7 days ${store.expiredAds === 1 ? "is" : "are"} marked expired and left out of this shelf.</p>` : ""}
+      ${store.expiredAds ? `<p class="hint">${store.expiredAds} weekly ad${store.expiredAds === 1 ? "" : "s"} past ${store.expiredAds === 1 ? "its" : "their"} sale date ${store.expiredAds === 1 ? "is" : "are"} marked expired and left out of this shelf.</p>` : ""}
       <ul class="lines">
         ${store.priced.map((row) => {
           const entry = itemById[row.itemId];

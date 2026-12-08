@@ -1,4 +1,4 @@
-const CACHE = "shelfwise-shell-v4";
+const CACHE = "shelfwise-shell-v5";
 
 const SHELL = [
   "./",
@@ -84,7 +84,7 @@ async function networkFirst(request, fallback) {
 async function staleWhileRevalidate(event, request) {
   const cache = await caches.open(CACHE);
   const cached = await cache.match(request);
-  const refresh = fetch(request, { credentials: "same-origin" })
+  const refresh = fetch(request, { cache: "no-cache", credentials: "same-origin" })
     .then((response) => {
       if (response && response.ok) cache.put(request, response.clone());
       return response;
