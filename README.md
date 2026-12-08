@@ -123,19 +123,20 @@ Lowes Foods is based in Winston-Salem. The location list in `data/stores.js` is 
 
 ## What you can do
 
-- The app opens on a sample family week for Summerfield.
-- All-in total = shelf + drive + quality. Choose **Price only**, **Balanced**, or **Quality first**.
-- A winner card explains the result, including the savings versus the runner-up and versus the most expensive store that can fill the list.
-- Eight ranked stores, with bars showing how close each all-in total is to the winner. Tap a store to price the whole list there.
-- **Every shelf price** accepts a typed replacement. Only prices you change are stored on this device. **Use estimates again** clears typed prices and receipt prices for that store. Community medians remain.
-- Preset lists: family week, breakfasts, cookout, pantry, and household. Add items, remove them, and change quantities. Each line is store brand, name brand, or premium. Filter the catalog by brand, including Cheerios, Duke's, Tide, and Coca-Cola.
+- The app opens on a sample family week for Summerfield. The winner stays at the top. Town and ranking are dropdowns beside it.
+- All-in total = shelf + drive + quality. Choose **Price only**, **Balanced**, or **Quality first** from the ranking menu.
+- A winner card shows the result and the savings versus the runner-up and versus the most expensive store that can fill the list. **Why this store** opens the longer explanation.
+- The rank starts with the top three stores. **Show all** opens the rest. Tap a store to price the whole list there.
+- Sections are a tab bar: Rank, List, Stores, Trip, Scan, and More. On a phone the bar stays at the bottom. The last section you opened, and any category or disclosure you opened, is remembered on this phone.
+- **Every shelf price** accepts a typed replacement, under **Edit shelf prices** on Stores. Only prices you change are stored on this device. **Use estimates again** clears typed prices and receipt prices for that store. Community medians remain.
+- Preset lists are a dropdown: family week, breakfasts, cookout, pantry, and household. Lines are grouped by aisle, with a count and a shelf subtotal. Add items from a collapsed catalog. Filter that catalog by aisle or brand, including Cheerios, Duke's, Tide, and Coca-Cola. Each line is store brand, name brand, or premium.
 - Weekly ad estimates are on by default and labeled with the circular date. A loyalty card unlocks that chain's ad and takes 5% off its store brands. An ad outside its `validThrough` date is marked expired and left out of the total. A receipt or community price is used instead of the ad.
 - A split-trip card prices the list at two stores when the shelf savings beat the extra drive.
 - **Send list to Instacart** uses the worker when a key is configured. DoorDash and Uber Eats cannot import an outside cart. Those buttons copy the list and open that service's search. **Download list** saves a text file. **Copy share link** puts the list and trip settings in the URL hash. **Print** uses a print view. Edited prices, receipts, and community rows stay on the device and are not part of the link.
-- **Pickup and delivery** compares store pickup, store delivery, Instacart, DoorDash, Uber Eats, and Shipt. Each available row splits food, app markup, the delivery or pickup fee, and the service fee, and links the source. Tips are none, $5, or 10%. Membership toggles: Walmart+, Instacart+, DashPass, Uber One, Shipt (also the Target Circle 360 same-day estimate), and Lowes To Go.
+- **Pickup and delivery** is on the Trip tab, with gas. It compares store pickup, store delivery, Instacart, DoorDash, Uber Eats, and Shipt. Each available row splits food, app markup, the delivery or pickup fee, and the service fee, and links the source. The tip is a dropdown: none, $5, or 10%. Membership toggles sit in a disclosure: Walmart+, Instacart+, DashPass, Uber One, Shipt (also the Target Circle 360 same-day estimate), and Lowes To Go. Services that store does not offer are collapsed.
 - **Scan a receipt.** Take a photo, upload one, or paste the text. On-device OCR extracts lines. Match them to Shelfwise items, edit the price and tier, then save. Sharing with the community is a separate checkbox and only appears as a working option when a worker is configured.
-- Pick a Triad town, or use **Use my location**. The point is saved in this browser and is not sent with a receipt. The town you pick is the town sent with an opt-in price report.
-- Distance is straight-line miles times a road factor (default 1.3), labeled approximate. Fuel defaults to 26 mpg and the EIA price. Both the road factor and mpg are editable under **Gas and the drive**, along with a fuel-only dollars-per-mile option.
+- Pick a Triad town from the dropdown, or use **Use my location**. The point is saved in this browser and is not sent with a receipt. The town you pick is the town sent with an opt-in price report.
+- Distance is straight-line miles times a road factor (default 1.3), labeled approximate. Fuel defaults to 26 mpg and the EIA price. The road factor, mpg, and a fuel-only dollars-per-mile option are under **Fuel math and the EIA source** on the Trip tab. Weekly ads, the budget cap, and loyalty cards are under More.
 
 ## How a shelf price is chosen
 

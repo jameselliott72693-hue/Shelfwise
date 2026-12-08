@@ -18,7 +18,11 @@
 }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: calc(4.25rem + env(safe-area-inset-top)); }
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 0.75rem;
+  scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+}
 body {
   margin: 0;
   background: var(--paper);
@@ -43,7 +47,7 @@ img { max-width: 100%; }
 }
 .skip:focus { top: 0.75rem; }
 
-.site-head, .toolbar, .disclaimer, .layout, .site-foot, .jump-wrap, .install-wrap, .offline-wrap {
+.site-head, .shell, .site-foot, .offline-wrap {
   width: min(1120px, calc(100% - 2rem));
   margin-left: auto;
   margin-right: auto;
@@ -335,29 +339,89 @@ dd { margin: 0.1rem 0 0; font-variant-numeric: tabular-nums; font-weight: 700; }
   border-radius: 12px;
   z-index: 6;
 }
-.jump-wrap { position: sticky; top: env(safe-area-inset-top); z-index: 4; background: var(--paper); }
-#results, #store-list, #your-list, #receipt, #shelf-prices, #delivery, #drive {
-  scroll-margin-top: calc(4.25rem + env(safe-area-inset-top));
+.shell { padding-bottom: 1.25rem; }
+.stage { display: grid; gap: 0.85rem; }
+.stage-main, .stage-answer, .panel { min-width: 0; }
+.panel { display: grid; gap: 0.8rem; align-content: start; scroll-margin-top: 0.75rem; }
+.panel[hidden] { display: none; }
+.tabbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--paper);
+  padding: 0.35rem 0;
 }
-.jump {
+.tablist {
   display: flex;
   gap: 0.35rem;
   overflow-x: auto;
-  padding: 0.45rem 0;
   scrollbar-width: none;
 }
-.jump a {
+.tab {
   flex: 0 0 auto;
   min-height: 44px;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 0.8rem;
+  border: 1px solid var(--line);
   border-radius: 999px;
   background: white;
-  border: 1px solid var(--line);
   color: var(--ink);
-  text-decoration: none;
-  font-weight: 650;
+  padding: 0.35rem 0.85rem;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tab[aria-selected="true"] {
+  background: var(--terra);
+  border-color: var(--terra);
+  color: var(--terra-ink);
+}
+.tripbar { display: grid; grid-template-columns: 1fr 1fr; gap: 0.55rem 0.6rem; }
+.tripbar .hint, .trip-actions { grid-column: 1 / -1; }
+.trip-actions { display: flex; flex-wrap: wrap; gap: 0.15rem 0.75rem; }
+.rank-more { width: 100%; }
+.ranks:not(.is-all) .rank-extra { display: none; }
+.winner .split3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.aisle-groups { display: grid; }
+.aisle, .fold, .loyalty { border-top: 1px solid var(--line); }
+.aisle > summary,
+.fold > summary,
+details.card > summary,
+.loyalty > summary,
+.winner details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.65rem;
+  min-height: 44px;
+  cursor: pointer;
+  font-weight: 700;
+  list-style: none;
+}
+.aisle > summary::-webkit-details-marker,
+.fold > summary::-webkit-details-marker,
+details.card > summary::-webkit-details-marker,
+.loyalty > summary::-webkit-details-marker,
+.winner details > summary::-webkit-details-marker { display: none; }
+.aisle > summary::before,
+.fold > summary::before,
+details.card > summary::before,
+.loyalty > summary::before,
+.winner details > summary::before {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  flex: 0 0 auto;
+}
+details[open] > summary::before { transform: rotate(45deg); }
+.aisle-name { flex: 1 1 auto; }
+.aisle-meta { flex: 0 1 auto; margin-left: auto; color: var(--muted); font-weight: 650; font-size: 0.88rem; text-align: right; font-variant-numeric: tabular-nums; }
+.winner details > summary, .winner .aisle-meta, .fold-on-dark { color: #fff7f2; }
+.plain-list { margin: 0.2rem 0 0.6rem; padding-left: 1.1rem; }
+#results, #store-list, #your-list, #receipt, #shelf-prices, #delivery, #drive, .panel {
+  scroll-margin-top: 0.75rem;
+  scroll-margin-bottom: calc(5rem + env(safe-area-inset-bottom));
 }
 .install {
   display: flex;
@@ -419,39 +483,74 @@ dd { margin: 0.1rem 0 0; font-variant-numeric: tabular-nums; font-weight: 700; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
 @media (min-width: 900px) {
-  .layout { grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); align-items: start; }
-  .results {
-    order: 2;
+  html { scroll-padding-top: 4.5rem; scroll-padding-bottom: 0.75rem; }
+  .stage { grid-template-columns: minmax(0, 1fr) minmax(300px, 400px); align-items: start; }
+  .stage-main { grid-column: 1; grid-row: 1; }
+  .stage-answer {
+    grid-column: 2;
+    grid-row: 1;
     position: sticky;
     top: 0.75rem;
     max-height: calc(100vh - 1.5rem);
     overflow: auto;
   }
-  .work { order: 1; }
   .split-groups { grid-template-columns: 1fr 1fr; }
   .fee dl { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  #results, #store-list, #your-list, #receipt, #shelf-prices, #delivery, #drive, .panel {
+    scroll-margin-bottom: 0.75rem;
+  }
 }
 
 @media (max-width: 899px) {
+  .tabbar {
+    position: fixed;
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    margin: 0;
+    padding: 0.3rem 0.35rem calc(0.3rem + env(safe-area-inset-bottom));
+    background: var(--card);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -8px 24px rgba(48, 32, 18, 0.06);
+  }
+  .tablist { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0.15rem; }
+  .tab {
+    padding: 0.3rem 0.05rem;
+    font-size: 0.72rem;
+    line-height: 1.1;
+    border-radius: 12px;
+  }
+  body { padding-bottom: calc(4.4rem + env(safe-area-inset-bottom)); }
+  .toast { bottom: calc(4.8rem + env(safe-area-inset-bottom)); }
   #receipt {
     position: relative;
-    z-index: 5;
+    z-index: 1;
     background: var(--card);
   }
   #receipt input,
   #receipt select,
   #receipt textarea,
-  #receipt button {
-    scroll-margin-top: calc(4.75rem + env(safe-area-inset-top));
+  #receipt button,
+  #receipt .button {
+    scroll-margin-top: 0.75rem;
+    scroll-margin-bottom: calc(5.25rem + env(safe-area-inset-bottom));
   }
+  #receipt .toolbar-row { display: grid; }
+  #receipt .field input,
+  #receipt .field select,
+  #receipt .field textarea { min-width: 0; }
 }
 
 @media (max-width: 640px) {
-  .site-head, .toolbar, .disclaimer, .layout, .site-foot, .jump-wrap, .install-wrap, .offline-wrap {
+  .site-head, .shell, .site-foot, .offline-wrap {
     width: min(1120px, calc(100% - 1.25rem));
   }
-  .site-head { padding-top: 0.85rem; }
-  h1 { font-size: 2.35rem; }
+  .site-head { padding-top: 0.55rem; }
+  .lede { display: none; }
+  h1 { font-size: 2.15rem; }
+  .winner { padding: 0.8rem 0.9rem 0.65rem; }
+  .winner-total { font-size: 2.55rem; }
   .split3, .fee dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .price-row { grid-template-columns: 1fr; }
   .price-head { display: none; }
@@ -462,13 +561,16 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 }
 
 @media print {
-  body { background: white; }
-  .toolbar, #your-list, #shelf-prices, #drive, #receipt, .button-row, .toast, .skip, .checks, .segment, .install, .jump-wrap, .offline-wrap { display: none !important; }
+  body { background: white; padding-bottom: 0; }
+  .tabbar, .tripbar, .install, .toast, .skip, .offline-wrap, #panel-list, #panel-scan, #panel-more, #shelf-prices, #drive .fold, .button-row, .trip-actions, .rank-more, .checks { display: none !important; }
+  #panel-rank, #panel-stores, #panel-trip { display: grid !important; }
+  .rank-extra { display: block !important; }
+  details.print-open > :not(summary) { display: block !important; }
   .winner, .card, .rank-btn { box-shadow: none; }
-  .layout, .site-head, .disclaimer, .site-foot { width: auto; }
-  .results { position: static; }
+  .shell, .site-head, .site-foot { width: auto; }
+  .stage, .stage-answer, .stage-main { display: block; position: static; max-height: none; overflow: visible; }
   .winner { background: white !important; color: black !important; border: 1px solid #999; }
-  .winner .eyebrow, .hint-on-dark, .winner .hint { color: #333 !important; }
+  .winner .eyebrow, .hint-on-dark, .winner .hint, .winner summary, .winner .aisle-meta { color: #333 !important; }
   a { color: inherit; }
 }
 
