@@ -48,8 +48,10 @@ export function sourceDetail(source, asOf, n) {
   }
   if (source === "receipt") return asOf ? `${label} · ${prettyDate(asOf)}` : label;
   if (source === "yours") return label;
-  const dated = prettyDate(asOf) || PRICE_AS_OF_LABEL;
-  return `${label} · ${dated}`;
+  const dated = asOf ? prettyDate(asOf) : "";
+  if (dated) return `${label} · ${dated}`;
+  if (source === "ad" || source === "estimate" || source === "card") return `${label} · ${PRICE_AS_OF_LABEL}`;
+  return label;
 }
 
 export function tierLabel(tier) {

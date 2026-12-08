@@ -1,4 +1,4 @@
-const CACHE = "shelfwise-shell-v4";
+const CACHE = "shelfwise-shell-v5";
 
 const SHELL = [
   "./",
@@ -54,15 +54,18 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(networkFirst(event.request, "./index.html"));
     return;
   }
-  if (isStaticAsset(url)) {
-    event.respondWith(staleWhileRevalidate(event, event.request));
+  if (keepFresh(url)) {
+    event.respondWith(networkFirst(event.request));
     return;
   }
-  event.respondWith(networkFirst(event.request));
+  event.respondWith(staleWhileRevalidate(event, event.request));
 });
 
-function isStaticAsset(url) {
-  return /\.(?:png|webp|svg|ico|jpe?g|gif)$/i.test(url.pathname);
+function keepFresh(url) {
+  const path = url.pathname;
+  return path.endsWith(".html")
+    || path.endsWith("/data/prices.js")
+    || path.endsWith("/data/gas.js");
 }
 
 async function networkFirst(request, fallback) {
@@ -88,9 +91,10 @@ async function staleWhileRevalidate(event, request) {
     })
     .catch(() => null);
   if (cached) {
-    event.waitUntil(refresh.then(() => undefined));
+    event.waitUntil(refresh);
     return cached;
   }
   const fresh = await refresh;
-  return fresh || new Response("Offline", { status: 503 });
+  if (fresh && (fresh.ok || fresh.type === "opaqueredirect")) return fresh;
+  return new Response("Offline", { status: 503 });
 }

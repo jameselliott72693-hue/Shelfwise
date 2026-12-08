@@ -69,7 +69,8 @@ export const cellOverrides = {
  * is quoted. A row with no validThrough lasts seven days from asOf
  * (PRICE_AS_OF when asOf is missing). Per-pound ads are converted to the
  * catalog package weight. Rows that do not undercut the October 18 estimate
- * stay in the file and do not change the quote. See quoteUnit.
+ * stay in the file and do not change the quote. An ad past validThrough is
+ * left out of the total. See quoteUnit.
  */
 export const WEEKLY_AD_DAYS = 7;
 export const weeklyAds = [
@@ -194,6 +195,28 @@ export function adCovers(ad, today) {
   return Boolean(through) && today >= start && today <= through;
 }
 
+function adKey(itemId, storeId, tier) {
+  return `${itemId}\0${storeId}\0${tier}`;
+}
+
+/** Newest asOf wins when the same item, store, and tier appear more than once. */
+export function indexAds(rows) {
+  const index = new Map();
+  for (const ad of rows || []) {
+    if (!ad) continue;
+    const key = adKey(ad.itemId, ad.storeId, ad.tier);
+    const current = index.get(key);
+    if (!current || String(ad.asOf || "") >= String(current.asOf || "")) index.set(key, ad);
+  }
+  return index;
+}
+
+const weeklyAdIndex = indexAds(weeklyAds);
+
 export function adFor(itemId, storeId, tier) {
-  return weeklyAds.find((ad) => ad.itemId === itemId && ad.storeId === storeId && ad.tier === tier) || null;
+  return weeklyAdIndex.get(adKey(itemId, storeId, tier)) || null;
+}
+
+export function newestAd(rows, itemId, storeId, tier) {
+  return indexAds(rows).get(adKey(itemId, storeId, tier)) || null;
 }
