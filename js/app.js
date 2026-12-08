@@ -15,8 +15,10 @@ import { readReceiptImage } from "./ocr.js";
 import { registerServiceWorker, isStandalone, isIosSafari } from "./pwa.js";
 import { isPartialNumber } from "./input.js";
 import { instacartLinkUrl } from "./links.js";
+import { groupByAisle } from "./group.js";
+import { PANELS, loadUi, saveUi } from "./ui.js";
 
-const FEATURED = ["Cheerios", "Duke's", "Tide", "Coca-Cola"];
+const RANK_PREVIEW = 3;
 const LOYALTY = [
   { id: "foodlion", name: "Food Lion MVP" },
   { id: "harristeeter", name: "Harris Teeter VIC" },
@@ -51,12 +53,17 @@ let updateReady = false;
 let gasNote = "";
 let receiptPaste = "";
 let draft = null;
+let ui = loadUi();
+let scrollPanel = false;
+let rendering = false;
 const services = { instacart: null, gas: null, pool: null };
 
 const app = document.getElementById("app");
 app.addEventListener("click", onClick);
 app.addEventListener("change", onChange);
 app.addEventListener("input", onInput);
+app.addEventListener("keydown", onKeyDown);
+app.addEventListener("toggle", onToggle, true);
 
 render();
 registerServiceWorker(() => {
@@ -115,20 +122,19 @@ function scheduleRender() {
 
 function render() {
   clearTimeout(renderTimer);
+  rendering = true;
+  try {
   const active = document.activeElement;
   const activeId = active && app.contains(active) ? active.id : "";
   const start = active && typeof active.selectionStart === "number" ? active.selectionStart : null;
   const end = active && typeof active.selectionEnd === "number" ? active.selectionEnd : null;
   const scrollY = window.scrollY;
-  const loyaltyOpen = document.querySelector(".loyalty")?.open;
-  const resultsScroll = document.querySelector(".results")?.scrollTop || 0;
+  const answerScroll = document.querySelector(".stage-answer")?.scrollTop || 0;
   const origin = currentOrigin();
   const result = scoreTrip(tripOptions(origin));
   app.innerHTML = view(origin, result);
-  const loyalty = document.querySelector(".loyalty");
-  if (loyalty && loyaltyOpen) loyalty.open = true;
-  const results = document.querySelector(".results");
-  if (results) results.scrollTop = resultsScroll;
+  const answer = document.querySelector(".stage-answer");
+  if (answer) answer.scrollTop = answerScroll;
   if (activeId) {
     const next = document.getElementById(activeId);
     if (next) {
@@ -138,73 +144,165 @@ function render() {
       }
     }
   }
-  window.scrollTo(0, scrollY);
+  if (scrollPanel) {
+    const target = ui.panel === "rank"
+      ? document.getElementById("results")
+      : document.getElementById(`panel-${ui.panel}`);
+    target?.scrollIntoView({ block: "start", behavior: "instant" });
+    scrollPanel = false;
+  } else {
+    window.scrollTo(0, scrollY);
+  }
+  } finally {
+    rendering = false;
+  }
+}
+
+function onToggle(event) {
+  if (rendering) return;
+  const details = event.target;
+  if (!(details instanceof HTMLDetailsElement) || !details.isConnected) return;
+  const key = details.dataset.remember;
+  if (!key) return;
+  ui.open[key] = details.open;
+  saveUi(ui);
+}
+
+function onKeyDown(event) {
+  const tab = event.target.closest?.("[role=tab]");
+  if (!tab || !app.contains(tab)) return;
+  const tabs = [...app.querySelectorAll("[role=tab]")];
+  const index = tabs.indexOf(tab);
+  let next = null;
+  if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
+  else if (event.key === "ArrowLeft") next = tabs[(index - 1 + tabs.length) % tabs.length];
+  else if (event.key === "Home") next = tabs[0];
+  else if (event.key === "End") next = tabs[tabs.length - 1];
+  else return;
+  event.preventDefault();
+  openPanel(next.dataset.panel);
+  document.getElementById(`tab-${ui.panel}`)?.focus({ preventScroll: true });
+}
+
+function openPanel(id) {
+  if (!PANELS.some((panel) => panel.id === id) || ui.panel === id) return;
+  ui.panel = id;
+  saveUi(ui);
+  scrollPanel = true;
+  render();
+}
+
+function remembered(key) {
+  return ui.open[key] ? "open" : "";
 }
 
 function view(origin, result) {
   return `
     ${updateReady ? `<div class="offline-wrap"><div class="offline-note update-note"><p>An update is ready.</p><button type="button" class="button" data-action="reload-app">Reload</button></div></div>` : ""}
-    ${installCard()}
     ${navigator.onLine ? "" : `<div class="offline-wrap"><p class="offline-note">Offline. Shelfwise is using the list and prices saved on this phone.</p></div>`}
-    ${toolbar(origin)}
-    <div class="jump-wrap">
-      <nav class="jump" aria-label="Sections">
-        <a href="#results">Rank</a>
-        <a href="#your-list">List</a>
-        <a href="#receipt">Receipt</a>
-        <a href="#delivery">Fees</a>
-        <a href="#drive">Gas</a>
-      </nav>
-    </div>
-    <p class="disclaimer">Shelf lines are Triad estimates as of ${esc(PRICE_AS_OF_LABEL)} unless a tag shows a weekly ad date, your receipt, or a community date. An ad past its sale date is marked expired and left out of the total. Gas is the latest EIA weekly price on this phone. Fees are published estimates. Nothing is scraped.</p>
-    <div class="layout">
-      <section class="results" id="results">
+    <div class="shell stage">
+      <div class="stage-answer">
         ${winnerCard(origin, result)}
-        ${budgetCard(origin, result)}
-        ${rankList(result)}
-        ${splitCard(result)}
-      </section>
-      <div class="work">
-        ${detailCard(origin, result)}
-        ${listCard(result)}
-        ${receiptCard()}
-        ${editorCard(result)}
-        ${feeCard(result)}
-        ${driveCard()}
+        ${tripBar(origin)}
+      </div>
+      <div class="stage-main">
+        ${tabBar()}
+        <div class="panel" ${panelAttrs("rank")}>${rankPanel(origin, result)}</div>
+        <div class="panel" ${panelAttrs("list")}>${listCard(result)}</div>
+        <div class="panel" ${panelAttrs("stores")}>${storesPanel(origin, result)}</div>
+        <div class="panel" ${panelAttrs("trip")}>${tripPanel(result)}</div>
+        <div class="panel" ${panelAttrs("scan")}>${receiptCard()}</div>
+        <div class="panel" ${panelAttrs("more")}>${settingsPanel(origin)}</div>
       </div>
     </div>
   `;
 }
 
-function toolbar(origin) {
+function panelAttrs(id) {
+  const on = ui.panel === id;
+  return `role="tabpanel" id="panel-${id}" aria-labelledby="tab-${id}" tabindex="0"${on ? "" : " hidden"}`;
+}
+
+function tabBar() {
+  return `
+    <nav class="tabbar" aria-label="Sections">
+      <div class="tablist" role="tablist" aria-orientation="horizontal">
+        ${PANELS.map((panel) => {
+          const on = ui.panel === panel.id;
+          return `<button type="button" class="tab" role="tab" id="tab-${panel.id}" aria-controls="panel-${panel.id}" aria-selected="${on}" aria-label="${esc(panel.title)}" tabindex="${on ? "0" : "-1"}" data-action="panel" data-panel="${panel.id}">${esc(panel.label)}</button>`;
+        }).join("")}
+      </div>
+    </nav>
+  `;
+}
+
+function tripBar(origin) {
   const geoOn = Boolean(state.geo);
   return `
-    <section class="toolbar" aria-label="Trip settings">
-      <div class="toolbar-row">
-        <label class="field">
-          <span>Town</span>
-          <select id="town" data-action="town">
-            ${geoOn ? `<option value="" selected>Your location</option>` : ""}
-            ${towns.map((town) => `<option value="${town.id}" ${!geoOn && town.id === state.townId ? "selected" : ""}>${esc(town.name)}</option>`).join("")}
-          </select>
-        </label>
+    <div class="tripbar">
+      <label class="field">
+        <span>Town</span>
+        <select id="town" data-action="town">
+          ${geoOn ? `<option value="" selected>Your location</option>` : ""}
+          ${towns.map((town) => `<option value="${town.id}" ${!geoOn && town.id === state.townId ? "selected" : ""}>${esc(town.name)}</option>`).join("")}
+        </select>
+      </label>
+      <label class="field">
+        <span>Ranking</span>
+        <select id="priority" data-action="priority">
+          ${["price", "balanced", "quality"].map((mode) => `<option value="${mode}" ${state.priority === mode ? "selected" : ""}>${esc(MODE_LABEL[mode])}</option>`).join("")}
+        </select>
+      </label>
+      <div class="trip-actions">
+        <button type="button" class="text-button" data-action="locate">Use my location</button>
+        ${geoOn ? `<button type="button" class="text-button" data-action="forget-geo">Forget location</button>` : ""}
+      </div>
+      ${geoOn ? `<p class="hint">Using a point on this device near ${state.geo.lat.toFixed(2)}, ${state.geo.lng.toFixed(2)}. It is not sent anywhere.</p>` : ""}
+      ${state.geoError ? `<p class="hint hint-warn">${esc(state.geoError)}</p>` : ""}
+    </div>
+  `;
+}
+
+function rankPanel(origin, result) {
+  return `
+    ${rankList(result)}
+    ${splitCard(result)}
+    ${budgetCard(origin, result)}
+    ${installCard()}
+  `;
+}
+
+function storesPanel(origin, result) {
+  return `
+    ${detailCard(origin, result)}
+    ${editorCard(result)}
+  `;
+}
+
+function tripPanel(result) {
+  return `
+    ${feeCard(result)}
+    ${driveCard()}
+  `;
+}
+
+function settingsPanel(origin) {
+  const geoOn = Boolean(state.geo);
+  const cardsOn = LOYALTY.filter((card) => state.loyalty[card.id]).length;
+  return `
+    <section class="card" id="settings">
+      <div class="section-head">
+        <h2>Settings</h2>
+        <p>Town and ranking stay with the winner. Ads, the budget, and loyalty cards are here.</p>
+      </div>
+      <div class="button-row">
         <button type="button" class="button" data-action="locate">Use my location</button>
         ${geoOn ? `<button type="button" class="button button-quiet" data-action="forget-geo">Forget location</button>` : ""}
       </div>
       <p class="hint">${geoOn
         ? `Using a point on this device near ${state.geo.lat.toFixed(2)}, ${state.geo.lng.toFixed(2)}. It is not sent anywhere.`
         : `From ${esc(origin.label)}, NC. The browser will ask before using your location, and that point stays on this device.`}
-        ${state.geoError ? `<span class="hint-warn">${esc(state.geoError)}</span>` : ""}
       </p>
-      <fieldset class="segment">
-        <legend>What should win</legend>
-        ${["price", "balanced", "quality"].map((mode) => `
-          <label class="${state.priority === mode ? "is-on" : ""}">
-            <input type="radio" name="priority" value="${mode}" ${state.priority === mode ? "checked" : ""} data-action="priority">
-            ${MODE_LABEL[mode]}
-          </label>
-        `).join("")}
-      </fieldset>
       <label class="check">
         <input type="checkbox" data-action="ads" ${state.weeklyAds ? "checked" : ""}>
         Weekly ad estimates
@@ -219,8 +317,8 @@ function toolbar(origin) {
           <input id="budget-cap" inputmode="decimal" data-action="budget-cap" value="${esc(state.budgetCap)}" aria-label="Weekly budget cap in dollars">
         </label>
       </div>
-      <details class="loyalty">
-        <summary>${LOYALTY.filter((card) => state.loyalty[card.id]).length} loyalty cards on · store brand −5% and that store's ad</summary>
+      <details class="loyalty" data-remember="loyalty" ${remembered("loyalty")}>
+        <summary><span class="aisle-name">Loyalty cards</span><span class="aisle-meta">${cardsOn} on</span></summary>
         <div class="checks">
           ${LOYALTY.map((card) => `
             <label class="check">
@@ -229,9 +327,13 @@ function toolbar(origin) {
             </label>
           `).join("")}
         </div>
-        <p class="hint">A loyalty card unlocks that store's ad estimate and takes 5% off its store brands. Aldi, Walmart, and Publix have no shelf card in this model. Walmart+ is a delivery toggle further down.</p>
+        <p class="hint">A loyalty card unlocks that store's ad estimate and takes 5% off its store brands. Aldi, Walmart, and Publix have no shelf card in this model. Walmart+ is a delivery toggle under Trip.</p>
       </details>
+      <p class="hint">Shelf lines are Triad estimates as of ${esc(PRICE_AS_OF_LABEL)} unless a tag shows a weekly ad date, your receipt, or a community date. An ad past its sale date is marked expired and left out of the total. Gas is the latest EIA weekly price on this phone. Fees are published estimates. Nothing is scraped.</p>
     </section>
+    <footer class="site-foot">
+      <p>Shelfwise compares Aldi, Lidl, Walmart, Food Lion, Harris Teeter, Lowes Foods, Target, and Publix on this phone. Shelf prices are estimates, your receipts, or community medians. No store site is scraped.</p>
+    </footer>
   `;
 }
 
@@ -239,7 +341,7 @@ function winnerCard(origin, result) {
   const winner = result.winner;
   if (!winner) {
     return `
-      <article class="winner" aria-live="polite">
+      <article class="winner" id="results" aria-live="polite">
         <p class="eyebrow">Piedmont Triad</p>
         <h2>No complete basket yet</h2>
         <p>${result.stores.length ? "Every chain is missing at least one item at the brand you picked. Switch those lines to store brand, or edit a shelf price." : "Add a few items and Shelfwise will rank the eight chains."}</p>
@@ -249,7 +351,7 @@ function winnerCard(origin, result) {
   const runnerGap = result.runnerUp ? result.runnerUp.allIn - winner.allIn : null;
   const priceGap = result.priciest && result.priciest.id !== winner.id ? result.priciest.allIn - winner.allIn : null;
   return `
-    <article class="winner" aria-live="polite">
+    <article class="winner" id="results" aria-live="polite">
       <p class="eyebrow">Piedmont Triad · ${esc(MODE_LABEL[state.priority])}</p>
       <p class="kicker">Best bang for the buck from ${esc(origin.label)}</p>
       <h2>${esc(winner.name)}</h2>
@@ -259,12 +361,15 @@ function winnerCard(origin, result) {
         <div><dt>Drive</dt><dd>${money(winner.drive)}</dd></div>
         <div><dt>Quality</dt><dd>${money(winner.quality)}</dd></div>
       </dl>
-      <p class="why">${esc(whyText(origin, result))}</p>
       <div class="save-row">
         ${runnerGap != null ? `<p><strong>${money(runnerGap)}</strong> under ${esc(result.runnerUp.name)}</p>` : ""}
         ${priceGap != null ? `<p><strong>${money(priceGap)}</strong> under ${esc(result.priciest.name)}, the high end</p>` : ""}
       </div>
-      <p class="hint hint-on-dark">About ${miles(winner.distance.oneWay)} miles one way to ${esc(winner.nearest.label)}, ${esc(winner.nearest.address)}, ${esc(winner.nearest.city)}. Straight line × ${winner.distance.factor.toFixed(2)}, round trip ${miles(winner.distance.roundTrip)} miles. Approximate. ${esc(gasSentence())}</p>
+      <details class="fold fold-on-dark print-open" data-remember="why" ${remembered("why")}>
+        <summary>Why ${esc(winner.name)}</summary>
+        <p class="why">${esc(whyText(origin, result))}</p>
+        <p class="hint hint-on-dark">About ${miles(winner.distance.oneWay)} miles one way to ${esc(winner.nearest.label)}, ${esc(winner.nearest.address)}, ${esc(winner.nearest.city)}. Straight line × ${winner.distance.factor.toFixed(2)}, round trip ${miles(winner.distance.roundTrip)} miles. Approximate. ${esc(gasSentence())}</p>
+      </details>
     </article>
   `;
 }
@@ -312,22 +417,24 @@ function deltaPhrase(label, value) {
 }
 
 function rankList(result) {
+  if (!result.stores.length) return "";
   const complete = result.stores.filter((store) => store.complete);
   const min = complete[0]?.allIn ?? 0;
   const max = complete[complete.length - 1]?.allIn ?? min;
   const span = max - min || 1;
+  const more = result.stores.length > RANK_PREVIEW;
   return `
     <section>
       <div class="section-head">
-        <h2>Eight stores</h2>
-        <p>Bar length shows how close the all-in total is to the winner. Tap a store to price the whole list there.</p>
+        <h2>Stores</h2>
+        <p>${more && !ui.rankAll ? `Top ${RANK_PREVIEW} of ${result.stores.length}.` : "Bar length shows how close the all-in total is to the winner."} Tap a store to price the whole list there.</p>
       </div>
-      <ol class="ranks">
+      <ol class="ranks ${ui.rankAll ? "is-all" : ""}">
         ${result.stores.map((store, index) => {
           const selected = (state.selectedStoreId || result.winner?.id) === store.id;
           const width = store.complete ? Math.round(8 + (1 - (store.allIn - min) / span) * 92) : 8;
           return `
-            <li>
+            <li class="${index >= RANK_PREVIEW ? "rank-extra" : ""}">
               <button type="button" class="rank-btn ${selected ? "is-selected" : ""} ${store.complete ? "" : "is-partial"}" data-action="select-store" data-store="${store.id}" aria-pressed="${selected}">
                 <span class="rank-no">${index + 1}</span>
                 <span class="rank-name">
@@ -342,6 +449,7 @@ function rankList(result) {
           `;
         }).join("")}
       </ol>
+      ${more ? `<button type="button" class="button button-quiet rank-more" data-action="rank-all" aria-expanded="${ui.rankAll}">${ui.rankAll ? `Show top ${RANK_PREVIEW}` : `Show all ${result.stores.length} stores`}</button>` : ""}
     </section>
   `;
 }
@@ -359,8 +467,8 @@ function splitCard(result) {
       ? `${pairName} is only ${money(split.net)} cheaper all-in than ${result.winner.name}, under the ${money(SPLIT_MIN_SAVE)} line for a second stop.`
       : `One stop is the better deal. ${pairName} is ${money(-split.net)} more all-in than ${result.winner.name}.`;
   return `
-    <section class="card">
-      <h2>Split trip</h2>
+    <details class="card print-open" data-remember="split" ${remembered("split")}>
+      <summary><span class="aisle-name">Split trip</span><span class="aisle-meta">${split.worthIt ? "Worth a second stop" : "One stop is better"}</span></summary>
       <p>${esc(lead)}</p>
       <dl class="split3">
         <div><dt>Shelf change</dt><dd>${signed(-split.shelfSave)}</dd></div>
@@ -377,7 +485,7 @@ function splitCard(result) {
           </div>
         `).join("")}
       </div>
-    </section>
+    </details>
   `;
 }
 
@@ -464,12 +572,19 @@ function detailCard(origin, result) {
   const store = result.stores.find((entry) => entry.id === state.selectedStoreId) || result.winner || result.stores[0];
   if (!store) return "";
   const showWinner = state.selectedStoreId && result.winner && state.selectedStoreId !== result.winner.id;
+  const groups = groupByAisle(store.priced, (row) => row.lineShelf);
   return `
     <section class="card" id="store-list">
       <div class="section-head">
         <h2>Priced at ${esc(store.name)}</h2>
         <p>${store.complete ? "Every line at the brand you picked." : "This chain does not sell every chosen brand. The total below skips the missing lines."}</p>
       </div>
+      <label class="field">
+        <span>Store</span>
+        <select id="store-filter" data-action="select-store">
+          ${result.stores.map((entry) => `<option value="${entry.id}" ${entry.id === store.id ? "selected" : ""}>${esc(entry.name)}${entry.complete ? ` · ${money(entry.allIn)}` : " · partial"}</option>`).join("")}
+        </select>
+      </label>
       <p class="place-line">Nearest: ${esc(store.nearest.label)}, ${esc(store.nearest.address)}, ${esc(store.nearest.city)}. About ${miles(store.distance.oneWay)} miles one way from ${esc(origin.label)}, ${miles(store.distance.roundTrip)} round trip. ${esc(driveSentence())}</p>
       ${showWinner ? `<button type="button" class="button button-quiet" data-action="show-winner">Show the winner, ${esc(result.winner.name)}</button>` : ""}
       ${store.missing.length ? `
@@ -479,41 +594,52 @@ function detailCard(origin, result) {
         </div>
       ` : ""}
       ${store.expiredAds ? `<p class="hint">${store.expiredAds} weekly ad${store.expiredAds === 1 ? "" : "s"} past ${store.expiredAds === 1 ? "its" : "their"} sale date ${store.expiredAds === 1 ? "is" : "are"} marked expired and left out of this shelf.</p>` : ""}
-      <ul class="lines">
-        ${store.priced.map((row) => {
-          const entry = itemById[row.itemId];
-          return `
-            <li>
-              <span>
-                <strong>${row.qty} × ${esc(row.name)}</strong>
-                <span class="hint">${esc(packageSize(entry, row.tier))} · ${esc(tierLabel(row.tier))} · ${esc(brandLabel(entry, store.id, row.tier))}</span>
-              </span>
-              <span class="line-price">
-                ${quoteBadges(row, localToday())}
-                <span>${money(row.unit)} <span class="hint">→ ${money(row.lineShelf)}</span></span>
-              </span>
-            </li>
-          `;
-        }).join("")}
-      </ul>
-      <dl class="split3">
-        ${["produce", "meat", "other"].map((key) => `
-          <div>
-            <dt>${key[0].toUpperCase()}${key.slice(1)} · ${esc(qualityWord(store.qualityScores[key]))}</dt>
-            <dd>${money(store.departments[key].shelf)} <span class="hint">quality ${money(store.departments[key].quality)}</span></dd>
-          </div>
-        `).join("")}
-      </dl>
-      <p class="hint">${esc(store.qualityNote)} Each quality point moves ${(QUALITY_RATE * 100).toFixed(0)}% of that department's shelf dollars on Balanced, and double that on Quality first.</p>
+      ${aisleBlocks("store", groups, "item", (group) => `
+        <ul class="lines">
+          ${group.items.map(({ row }) => {
+            const entry = itemById[row.itemId];
+            return `
+              <li>
+                <span>
+                  <strong>${row.qty} × ${esc(row.name)}</strong>
+                  <span class="hint">${esc(packageSize(entry, row.tier))} · ${esc(tierLabel(row.tier))} · ${esc(brandLabel(entry, store.id, row.tier))}</span>
+                </span>
+                <span class="line-price">
+                  ${quoteBadges(row, localToday())}
+                  <span>${money(row.unit)} <span class="hint">→ ${money(row.lineShelf)}</span></span>
+                </span>
+              </li>
+            `;
+          }).join("")}
+        </ul>
+      `, true)}
+      <details class="fold print-open" data-remember="quality" ${remembered("quality")}>
+        <summary>Quality by department</summary>
+        <dl class="split3">
+          ${["produce", "meat", "other"].map((key) => `
+            <div>
+              <dt>${key[0].toUpperCase()}${key.slice(1)} · ${esc(qualityWord(store.qualityScores[key]))}</dt>
+              <dd>${money(store.departments[key].shelf)} <span class="hint">quality ${money(store.departments[key].quality)}</span></dd>
+            </div>
+          `).join("")}
+        </dl>
+        <p class="hint">${esc(store.qualityNote)} Each quality point moves ${(QUALITY_RATE * 100).toFixed(0)}% of that department's shelf dollars on Balanced, and double that on Quality first.</p>
+      </details>
       <div class="button-row">
         <button type="button" class="button" data-action="instacart">Send list to Instacart</button>
-        <button type="button" class="button" data-action="download">Download list</button>
         <button type="button" class="button" data-action="share">Copy share link</button>
         <button type="button" class="button button-quiet" data-action="print">Print</button>
-        <button type="button" class="button button-quiet" data-action="doordash">DoorDash search</button>
-        <button type="button" class="button button-quiet" data-action="ubereats">Uber Eats search</button>
       </div>
-      <p class="hint">Send list to Instacart opens a shopping list when the worker has an Instacart key. Otherwise it copies this list and opens Instacart search. DoorDash and Uber Eats cannot take a cart from outside their apps, so those buttons copy the list and open search.</p>
+      <label class="field">
+        <span>More ways to send the list</span>
+        <select id="list-action" data-action="list-action">
+          <option value="">Download or delivery apps…</option>
+          <option value="download">Download list</option>
+          <option value="doordash">DoorDash search</option>
+          <option value="ubereats">Uber Eats search</option>
+        </select>
+      </label>
+      <p class="hint">Send list to Instacart opens a shopping list when the worker has an Instacart key. Otherwise it copies this list and opens Instacart search. DoorDash and Uber Eats cannot take a cart from outside their apps, so those choices copy the list and open search.</p>
     </section>
   `;
 }
@@ -532,46 +658,86 @@ function gasSentence() {
   return `Drive uses ${money(gas.price, 3)}/gal, EIA week of ${prettyDate(gas.period)}.`;
 }
 
-function listCard() {
+function lineShelf(store, line) {
+  const row = store?.priced.find((entry) => entry.itemId === line.itemId && entry.tier === line.tier);
+  return row ? row.lineShelf : null;
+}
+
+function aisleMeta(group, noun) {
+  const word = group.count === 1 ? noun : `${noun}s`;
+  const bits = [`${group.count} ${word}`];
+  if (group.subtotal != null) bits.push(money(group.subtotal));
+  if (group.unpriced) bits.push(`${group.unpriced} not sold here`);
+  return bits.join(" · ");
+}
+
+function aisleBlocks(prefix, groups, noun, bodyFor, printOpen = false) {
+  if (!groups.length) return `<p class="hint">Nothing in this list yet.</p>`;
+  return `<div class="aisle-groups">${groups.map((group) => {
+    const key = `${prefix}:${group.aisle}`;
+    return `
+      <details class="aisle${printOpen ? " print-open" : ""}" data-remember="${esc(key)}" ${remembered(key)}>
+        <summary>
+          <span class="aisle-name">${esc(group.aisle)}</span>
+          <span class="aisle-meta">${esc(aisleMeta(group, noun))}</span>
+        </summary>
+        ${bodyFor(group)}
+      </details>
+    `;
+  }).join("")}</div>`;
+}
+
+function listCard(result) {
   const presetId = matchingPreset();
+  const store = activeStore(result);
+  const groups = groupByAisle(state.lines, store ? (line) => lineShelf(store, line) : undefined);
   return `
     <section class="card" id="your-list">
       <div class="section-head">
-        <h2>Your list</h2>
+        <h2>My list</h2>
         <p>${presetId === "custom" ? "Custom list." : esc(presetById[presetId].blurb)} Switching a preset replaces these lines.</p>
       </div>
-      <div class="chips" role="group" aria-label="Preset lists">
-        ${presets.map((preset) => `
-          <button type="button" class="chip ${presetId === preset.id ? "is-on" : ""}" data-action="preset" data-preset="${preset.id}" aria-pressed="${presetId === preset.id}">${esc(preset.name)}</button>
-        `).join("")}
-      </div>
-      <ul class="edit-lines">
-        ${state.lines.map((line, index) => {
-          const entry = itemById[line.itemId];
-          return `
-            <li>
-              <div>
-                <strong>${esc(entry.name)}</strong>
-                <span class="hint">${esc(packageSize(entry, line.tier))}</span>
-              </div>
-              <label class="qty">
-                <span class="sr-only">Quantity of ${esc(entry.name)}</span>
-                <button type="button" data-action="qty" data-index="${index}" data-dir="-1" aria-label="Decrease ${esc(entry.name)}">−</button>
-                <input id="qty-${index}" inputmode="numeric" value="${line.qty}" data-action="qty-input" data-index="${index}">
-                <button type="button" data-action="qty" data-index="${index}" data-dir="1" aria-label="Increase ${esc(entry.name)}">+</button>
-              </label>
-              <label class="field field-compact">
-                <span class="sr-only">Brand tier for ${esc(entry.name)}</span>
-                <select data-action="tier" data-index="${index}">
-                  ${["store", "name", "premium"].map((tier) => `<option value="${tier}" ${line.tier === tier ? "selected" : ""}>${tierLabel(tier)}</option>`).join("")}
-                </select>
-              </label>
-              <button type="button" class="text-button" data-action="remove" data-index="${index}">Remove</button>
-            </li>
-          `;
-        }).join("")}
-      </ul>
-      ${catalogBlock()}
+      <label class="field">
+        <span>Preset</span>
+        <select id="preset" data-action="preset">
+          <option value="custom" ${presetId === "custom" ? "selected" : ""} disabled>Custom list</option>
+          ${presets.map((preset) => `<option value="${preset.id}" ${presetId === preset.id ? "selected" : ""}>${esc(preset.name)}</option>`).join("")}
+        </select>
+      </label>
+      ${store ? `<p class="hint">Category subtotals are the shelf at ${esc(store.name)}. Open a category to change quantity or brand tier.</p>` : ""}
+      ${state.lines.length ? aisleBlocks("list", groups, "item", (group) => `
+        <ul class="edit-lines">
+          ${group.items.map(({ row, index }) => {
+            const entry = row && itemById[row.itemId];
+            if (!entry) return "";
+            return `
+              <li>
+                <div>
+                  <strong>${esc(entry.name)}</strong>
+                  <span class="hint">${esc(packageSize(entry, row.tier))}</span>
+                </div>
+                <label class="qty">
+                  <span class="sr-only">Quantity of ${esc(entry.name)}</span>
+                  <button type="button" data-action="qty" data-index="${index}" data-dir="-1" aria-label="Decrease ${esc(entry.name)}">−</button>
+                  <input id="qty-${index}" inputmode="numeric" value="${row.qty}" data-action="qty-input" data-index="${index}">
+                  <button type="button" data-action="qty" data-index="${index}" data-dir="1" aria-label="Increase ${esc(entry.name)}">+</button>
+                </label>
+                <label class="field field-compact">
+                  <span class="sr-only">Brand tier for ${esc(entry.name)}</span>
+                  <select data-action="tier" data-index="${index}">
+                    ${["store", "name", "premium"].map((tier) => `<option value="${tier}" ${row.tier === tier ? "selected" : ""}>${tierLabel(tier)}</option>`).join("")}
+                  </select>
+                </label>
+                <button type="button" class="text-button" data-action="remove" data-index="${index}">Remove</button>
+              </li>
+            `;
+          }).join("")}
+        </ul>
+      `) : `<p>Add a few items and Shelfwise will rank the eight chains.</p>`}
+      <details class="fold" data-remember="catalog" ${remembered("catalog")}>
+        <summary>Add an item</summary>
+        ${catalogBlock()}
+      </details>
     </section>
   `;
 }
@@ -591,17 +757,10 @@ function catalogBlock() {
   }).slice(0, 24);
   return `
     <div class="catalog">
-      <h3>Add from the catalog</h3>
       <label class="field">
         <span>Search items or brands</span>
         <input id="catalog-search" type="search" value="${esc(state.catalogQuery)}" data-action="search" placeholder="Cheerios, chicken, Tide">
       </label>
-      <div class="chips" role="group" aria-label="Brand filter">
-        <button type="button" class="chip ${state.catalogBrand === "" ? "is-on" : ""}" data-action="brand" data-brand="">Any brand</button>
-        ${FEATURED.map((brand) => `
-          <button type="button" class="chip ${state.catalogBrand === brand ? "is-on" : ""}" data-action="brand" data-brand="${esc(brand)}">${esc(brand)}</button>
-        `).join("")}
-      </div>
       <div class="toolbar-row">
         <label class="field">
           <span>Aisle</span>
@@ -611,9 +770,9 @@ function catalogBlock() {
           </select>
         </label>
         <label class="field">
-          <span>More brands</span>
+          <span>Brand</span>
           <select id="catalog-brand" data-action="brand-select">
-            <option value="">Pick a brand</option>
+            <option value="">Any brand</option>
             ${brandOptions().map((brand) => `<option value="${esc(brand)}" ${state.catalogBrand === brand ? "selected" : ""}>${esc(brand)}</option>`).join("")}
           </select>
         </label>
@@ -639,12 +798,12 @@ function editorCard(result) {
     ? items.flatMap((entry) => ["store", "name", "premium"].map((tier) => [entry, tier]))
     : state.lines.map((line) => [itemById[line.itemId], line.tier]);
   const edited = countOverrides(editorId);
+  const rows = rowSpecs.filter(([entry]) => entry).map(([entry, tier]) => ({ itemId: entry.id, tier, entry }));
+  const groups = groupByAisle(rows);
   return `
-    <section class="card" id="shelf-prices">
-      <div class="section-head">
-        <h2>Every shelf price</h2>
-        <p>Type over any price at ${esc(chain.name)}. A typed price replaces your receipt and the community price for that line. A blank field keeps the receipt, community price, or estimate.</p>
-      </div>
+    <details class="card" id="shelf-prices" data-remember="editor" ${remembered("editor")}>
+      <summary><span class="aisle-name">Edit shelf prices</span><span class="aisle-meta">${edited ? `${edited} typed` : "Estimates"}</span></summary>
+      <p>Type over any price at ${esc(chain.name)}. A typed price replaces your receipt and the community price for that line. A blank field keeps the receipt, community price, or estimate.</p>
       <div class="toolbar-row">
         <label class="field">
           <span>Store to edit</span>
@@ -659,15 +818,17 @@ function editorCard(result) {
         Show the whole catalog, not just this list
       </label>
       <p class="hint">${edited ? `${edited} typed price${edited === 1 ? "" : "s"} saved on this device for ${esc(chain.name)}.` : "No typed prices for this store yet."} Use estimates again also clears receipt prices for this store. Community prices stay.</p>
-      <div class="price-table" role="table" aria-label="Shelf prices at ${esc(chain.name)}">
-        <div class="price-row price-head" role="row">
-          <span role="columnheader">Item</span>
-          <span role="columnheader">Using</span>
-          <span role="columnheader">Typed price</span>
+      ${aisleBlocks("editor", groups, "price", (group) => `
+        <div class="price-table" role="table" aria-label="${esc(group.aisle)} prices at ${esc(chain.name)}">
+          <div class="price-row price-head" role="row">
+            <span role="columnheader">Item</span>
+            <span role="columnheader">Using</span>
+            <span role="columnheader">Typed price</span>
+          </div>
+          ${group.items.map(({ row }) => priceRow(chain.id, row.entry, row.tier)).join("")}
         </div>
-        ${rowSpecs.map(([entry, tier]) => priceRow(chain.id, entry, tier)).join("")}
-      </div>
-    </section>
+      `)}
+    </details>
   `;
 }
 
@@ -702,53 +863,61 @@ function feeCard(result) {
   const store = result.stores.find((entry) => entry.id === state.selectedStoreId) || result.winner || result.stores[0];
   if (!store) return "";
   const rows = deliveryRows(chainById[store.id], store.shelf, state.memberships, state.tip);
+  const available = rows.filter((row) => row.available);
+  const unavailable = rows.filter((row) => !row.available);
+  const feeArticle = (row) => `
+    <article class="fee">
+      <header>
+        <h3>${esc(row.name)}</h3>
+        ${!row.everywhere ? `<span class="tag">Not everywhere in the Triad</span>` : ""}
+      </header>
+      <dl>
+        <div><dt>Food</dt><dd>${money(row.food)}</dd></div>
+        <div><dt>App markup</dt><dd>${money(row.markup)}</dd></div>
+        <div><dt>Delivery or pickup</dt><dd>${money(row.fee)}</dd></div>
+        <div><dt>Service fee</dt><dd>${money(row.service)}</dd></div>
+        <div><dt>Tip</dt><dd>${money(row.tip)}</dd></div>
+        <div><dt>Total</dt><dd>${money(row.total)}</dd></div>
+      </dl>
+      <p class="hint">Estimate · reviewed ${esc(row.asOfLabel || "")}. ${esc(row.note)}</p>
+      ${row.sourceUrl ? `<p class="hint"><a class="source-link" href="${esc(row.sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(row.sourceLabel || "Source")}</a></p>` : ""}
+    </article>
+  `;
   return `
     <section class="card" id="delivery">
       <div class="section-head">
         <h2>Pickup and delivery</h2>
         <p>For the ${esc(store.name)} shelf of ${money(store.shelf)}. ${esc(FEE_NOTE)}</p>
       </div>
-      <fieldset class="segment">
-        <legend>Tip on the fee estimate</legend>
-        ${[["none", "No tip"], ["flat5", "$5"], ["pct10", "10%"]].map(([value, label]) => `
-          <label class="${state.tip === value ? "is-on" : ""}">
-            <input type="radio" name="tip" value="${value}" ${state.tip === value ? "checked" : ""} data-action="tip">
-            ${label}
-          </label>
-        `).join("")}
-      </fieldset>
-      <div class="checks">
-        ${MEMBERSHIPS.map((member) => `
-          <label class="check">
-            <input type="checkbox" data-action="member" data-member="${member.id}" ${state.memberships[member.id] ? "checked" : ""}>
-            ${esc(member.name)}
-          </label>
-        `).join("")}
-      </div>
-      <p class="hint">The Shipt toggle also covers the Target Circle 360 same-day fee estimate ($99 a year, or $49 with a Target Circle Card).</p>
+      <label class="field">
+        <span>Tip on the fee estimate</span>
+        <select id="tip" data-action="tip">
+          ${[["none", "No tip"], ["flat5", "$5"], ["pct10", "10%"]].map(([value, label]) => `<option value="${value}" ${state.tip === value ? "selected" : ""}>${label}</option>`).join("")}
+        </select>
+      </label>
+      <details class="fold" data-remember="members" ${remembered("members")}>
+        <summary>Memberships</summary>
+        <div class="checks">
+          ${MEMBERSHIPS.map((member) => `
+            <label class="check">
+              <input type="checkbox" data-action="member" data-member="${member.id}" ${state.memberships[member.id] ? "checked" : ""}>
+              ${esc(member.name)}
+            </label>
+          `).join("")}
+        </div>
+        <p class="hint">The Shipt toggle also covers the Target Circle 360 same-day fee estimate ($99 a year, or $49 with a Target Circle Card).</p>
+      </details>
       <div class="fee-list">
-        ${rows.map((row) => `
-          <article class="fee ${row.available ? "" : "is-off"}">
-            <header>
-              <h3>${esc(row.name)}</h3>
-              ${row.available && !row.everywhere ? `<span class="tag">Not everywhere in the Triad</span>` : ""}
-              ${!row.available ? `<span class="tag">Not offered here</span>` : ""}
-            </header>
-            ${row.available ? `
-              <dl>
-                <div><dt>Food</dt><dd>${money(row.food)}</dd></div>
-                <div><dt>App markup</dt><dd>${money(row.markup)}</dd></div>
-                <div><dt>Delivery or pickup</dt><dd>${money(row.fee)}</dd></div>
-                <div><dt>Service fee</dt><dd>${money(row.service)}</dd></div>
-                <div><dt>Tip</dt><dd>${money(row.tip)}</dd></div>
-                <div><dt>Total</dt><dd>${money(row.total)}</dd></div>
-              </dl>
-            ` : ""}
-            <p class="hint">${row.available ? `Estimate · reviewed ${esc(row.asOfLabel || "")}. ` : ""}${esc(row.note)}</p>
-            ${row.sourceUrl ? `<p class="hint"><a class="source-link" href="${esc(row.sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(row.sourceLabel || "Source")}</a></p>` : ""}
-          </article>
-        `).join("")}
+        ${available.map(feeArticle).join("")}
       </div>
+      ${unavailable.length ? `
+        <details class="fold" data-remember="fees-off" ${remembered("fees-off")}>
+          <summary>${unavailable.length} not offered at ${esc(store.name)}</summary>
+          <ul class="plain-list">
+            ${unavailable.map((row) => `<li><strong>${esc(row.name)}</strong> — ${esc(row.note)}</li>`).join("")}
+          </ul>
+        </details>
+      ` : ""}
     </section>
   `;
 }
@@ -771,9 +940,9 @@ function driveCard() {
         <p>Distance is straight-line miles times a road factor, then a round trip. EIA has no Greensboro weekly series, so this is Lower Atlantic regular.</p>
       </div>
       <p class="gas-hero">${money(published.price, 3)} <span>/ gal</span></p>
-      <p>Week of ${esc(prettyDate(published.period) || published.label)}. ${esc(sourceBits.join(" · "))}.</p>
-      ${published.sourceUrl ? `<p class="hint"><a class="source-link" href="${esc(published.sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(published.sourceName)}</a></p>` : ""}
-      <p class="hint">${esc(gasStatusLine(published))}</p>
+      <p>${usingPump
+        ? `Drive math is using your pump price, ${money(gas.price, 3)}/gal, instead of the EIA week.`
+        : `Week of ${esc(prettyDate(published.period) || published.label)}. Drive math uses this price.`}</p>
       ${gasNote ? `<p class="hint hint-warn">${esc(gasNote)}</p>` : ""}
       <label class="field">Price I paid at the pump
         <input id="pump-price" inputmode="decimal" placeholder="Optional" value="${state.drive.pumpPrice ?? ""}" data-action="pump" ${perMile ? "disabled" : ""}>
@@ -781,36 +950,32 @@ function driveCard() {
       <div class="button-row">
         ${state.drive.pumpPrice != null ? `<button type="button" class="button button-quiet" data-action="clear-pump">Use the EIA price</button>` : ""}
       </div>
-      <p class="hint">${usingPump
-        ? `Drive math is using your pump price, ${money(gas.price, 3)}/gal, instead of the EIA week.`
-        : "Leave this blank to drive the miles with the EIA price above."}</p>
-      <fieldset class="segment">
-        <legend>Fuel math</legend>
-        <label class="${!perMile ? "is-on" : ""}">
-          <input type="radio" name="drive-mode" value="mpg" ${!perMile ? "checked" : ""} data-action="drive-mode">
-          MPG and gas price
+      <details class="fold" data-remember="gas-advanced" ${remembered("gas-advanced")}>
+        <summary>Fuel math and the EIA source</summary>
+        <p>${esc(sourceBits.join(" · "))}.</p>
+        ${published.sourceUrl ? `<p class="hint"><a class="source-link" href="${esc(published.sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(published.sourceName)}</a></p>` : ""}
+        <p class="hint">${esc(gasStatusLine(published))}</p>
+        <label class="field">
+          <span>Fuel math</span>
+          <select id="drive-mode" data-action="drive-mode">
+            <option value="mpg" ${!perMile ? "selected" : ""}>MPG and gas price</option>
+            <option value="perMile" ${perMile ? "selected" : ""}>Fuel only, per mile</option>
+          </select>
         </label>
-        <label class="${perMile ? "is-on" : ""}">
-          <input type="radio" name="drive-mode" value="perMile" ${perMile ? "checked" : ""} data-action="drive-mode">
-          Fuel only, per mile
-        </label>
-      </fieldset>
-      <div class="drive-grid">
-        <label class="field">Road factor
-          <input id="drive-factor" inputmode="decimal" value="${state.drive.roadFactor}" data-action="drive" data-field="roadFactor">
-        </label>
-        <label class="field">Miles per gallon
-          <input id="drive-mpg" inputmode="decimal" value="${state.drive.mpg}" data-action="drive" data-field="mpg" ${perMile ? "disabled" : ""}>
-        </label>
-        <label class="field">$ per mile
-          <input id="drive-mile" inputmode="decimal" value="${state.drive.perMile}" data-action="drive" data-field="perMile" ${perMile ? "" : "disabled"}>
-        </label>
-      </div>
-      <p class="hint">The default $ per mile is ${money(GAS_FALLBACK.price, 3)} ÷ 26 mpg. Time behind the wheel is not priced.</p>
+        <div class="drive-grid">
+          <label class="field">Road factor
+            <input id="drive-factor" inputmode="decimal" value="${state.drive.roadFactor}" data-action="drive" data-field="roadFactor">
+          </label>
+          <label class="field">Miles per gallon
+            <input id="drive-mpg" inputmode="decimal" value="${state.drive.mpg}" data-action="drive" data-field="mpg" ${perMile ? "disabled" : ""}>
+          </label>
+          <label class="field">$ per mile
+            <input id="drive-mile" inputmode="decimal" value="${state.drive.perMile}" data-action="drive" data-field="perMile" ${perMile ? "" : "disabled"}>
+          </label>
+        </div>
+        <p class="hint">The default $ per mile is ${money(GAS_FALLBACK.price, 3)} ÷ 26 mpg. Time behind the wheel is not priced.</p>
+      </details>
     </section>
-    <footer class="site-foot">
-      <p>Shelfwise compares Aldi, Lidl, Walmart, Food Lion, Harris Teeter, Lowes Foods, Target, and Publix on this phone. Shelf prices are estimates, your receipts, or community medians. No store site is scraped.</p>
-    </footer>
   `;
 }
 
@@ -826,22 +991,20 @@ function installCard() {
   const ios = isIosSafari();
   const canPrompt = Boolean(installEvent);
   return `
-    <div class="install-wrap">
-      <section class="install" id="install">
-        <div>
-          <h2>Add Shelfwise to your home screen</h2>
-          <p>${ios
-            ? "In Safari, tap the Share button, then Add to Home Screen. The list and last prices stay on the phone."
-            : canPrompt
-              ? "Install it like an app. The list and last prices work offline."
-              : "On iPhone, open this page in Safari and use Share, then Add to Home Screen. On Android Chrome, use the browser menu and choose Install app or Add to Home screen."}</p>
-        </div>
-        <div class="button-row">
-          ${canPrompt ? `<button type="button" class="button" data-action="install">Install</button>` : ""}
-          <button type="button" class="button button-quiet" data-action="dismiss-install">Not now</button>
-        </div>
-      </section>
-    </div>
+    <section class="install" id="install">
+      <div>
+        <h2>Add to your home screen</h2>
+        <p>${ios
+          ? "Safari: Share, then Add to Home Screen."
+          : canPrompt
+            ? "The list and last prices work offline."
+            : "Use the browser menu, then Install app or Add to Home Screen."}</p>
+      </div>
+      <div class="button-row">
+        ${canPrompt ? `<button type="button" class="button" data-action="install">Install</button>` : ""}
+        <button type="button" class="button button-quiet" data-action="dismiss-install">Not now</button>
+      </div>
+    </section>
   `;
 }
 
@@ -935,6 +1098,24 @@ function receiptReview() {
   `;
 }
 
+function applyPreset(id) {
+  const preset = presetById[id];
+  if (!preset) return;
+  state.lines = cloneLines(preset.lines);
+  state.selectedStoreId = null;
+  persist();
+  render();
+}
+
+function runListAction(value) {
+  if (value === "download") downloadList();
+  else if (value === "share") shareList();
+  else if (value === "print") window.print();
+  else if (value === "doordash") openService("https://www.doordash.com/search?query=grocery", "List copied. DoorDash search is open. Paste the list there.");
+  else if (value === "ubereats") openService("https://www.ubereats.com/search?q=grocery", "List copied. Uber Eats search is open. Paste the list there.");
+  else if (value === "instacart") sendInstacart();
+}
+
 function matchingPreset() {
   for (const preset of presets) {
     if (preset.lines.length !== state.lines.length) continue;
@@ -971,16 +1152,20 @@ function onClick(event) {
   if (action === "select-store") {
     state.selectedStoreId = button.dataset.store;
     persist();
+    if (ui.panel !== "stores") openPanel("stores");
+    else render();
+  } else if (action === "panel") {
+    openPanel(button.dataset.panel);
+  } else if (action === "rank-all") {
+    ui.rankAll = !ui.rankAll;
+    saveUi(ui);
     render();
   } else if (action === "show-winner") {
     state.selectedStoreId = null;
     persist();
     render();
   } else if (action === "preset") {
-    state.lines = cloneLines(presetById[button.dataset.preset].lines);
-    state.selectedStoreId = null;
-    persist();
-    render();
+    applyPreset(button.dataset.preset);
   } else if (action === "qty") {
     const index = Number(button.dataset.index);
     const line = state.lines[index];
@@ -1069,7 +1254,17 @@ function onClick(event) {
 function onChange(event) {
   const input = event.target;
   const action = input.dataset.action;
-  if (action === "town") {
+  if (action === "preset") {
+    applyPreset(input.value);
+  } else if (action === "select-store") {
+    state.selectedStoreId = input.value || null;
+    persist();
+    render();
+  } else if (action === "list-action") {
+    const value = input.value;
+    input.value = "";
+    runListAction(value);
+  } else if (action === "town") {
     if (input.value) {
       state.townId = input.value;
       state.geo = null;
@@ -1405,14 +1600,18 @@ function openReview(text, previewUrl = "") {
     share: false,
     rows: parsed.rows.map((row) => ({ ...row })),
   };
+  ui.panel = "scan";
+  saveUi(ui);
   render();
-  document.getElementById("receipt")?.scrollIntoView({ block: "start" });
+  document.getElementById("receipt")?.scrollIntoView({ block: "start", behavior: "instant" });
 }
 
 async function readPhoto(file) {
   clearDraft();
   const previewUrl = URL.createObjectURL(file);
   draft = { phase: "reading", message: "Reading the receipt on this phone…", previewUrl, rows: [] };
+  ui.panel = "scan";
+  saveUi(ui);
   render();
   try {
     const text = await readReceiptImage(file, (message) => {
