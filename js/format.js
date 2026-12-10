@@ -1,5 +1,19 @@
 import { brandLabel, packageSize, itemById } from "../data/items.js";
 import { PRICE_AS_OF_LABEL } from "../data/prices.js";
+import { ageDays } from "./pool.js";
+
+export const STALE_DAYS = 14;
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const SOURCE_NAME = {
+  yours: "Typed",
+  receipt: "Receipt",
+  community: "Community",
+  ad: "Weekly ad",
+  estimate: "Estimate",
+  card: "Card −5%",
+};
 
 export function money(value, digits = 2) {
   if (value == null || Number.isNaN(value)) return "—";
@@ -38,6 +52,78 @@ export function prettyDate(iso) {
   const month = MONTHS[Number(match[2]) - 1];
   if (!month) return "";
   return `${month} ${Number(match[3])}, ${match[1]}`;
+}
+
+/** Short calendar date. A different year keeps the year so it is not implied. */
+export function shortDate(iso, today) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+  if (!match) return "";
+  const month = SHORT_MONTHS[Number(match[2]) - 1];
+  if (!month) return "";
+  const day = Number(match[3]);
+  const todayYear = /^(\d{4})-/.exec(String(today || ""));
+  if (!todayYear || todayYear[1] !== match[1]) return `${month} ${day}, ${match[1]}`;
+  return `${month} ${day}`;
+}
+
+/**
+ * How old a price is. Within 14 days uses a relative phrase.
+ * Older than that uses a short date. A missing or invalid date stays "no date".
+ */
+export function agePhrase(iso, today) {
+  const age = ageDays(iso, today);
+  if (age == null) return "";
+  if (age === 0) return "today";
+  if (age === 1) return "1 day ago";
+  if (age > 1 && age <= STALE_DAYS) return `${age} days ago`;
+  return shortDate(iso, today);
+}
+
+export function priceAge(source, asOf, today) {
+  const name = SOURCE_NAME[source] || "Price";
+  const age = ageDays(asOf, today);
+  if (age == null) return { text: `${name} · no date`, tone: "unknown", age: null, stale: false };
+  const stale = age > STALE_DAYS;
+  return {
+    text: `${name} · ${agePhrase(asOf, today)}`,
+    tone: stale ? "stale" : "fresh",
+    age,
+    stale,
+  };
+}
+
+/**
+ * One line for a store total. Uses only dates already on the rows.
+ * Majority of lines share a date: "Prices mostly from Oct 18".
+ * Every line shares it: "Prices from Oct 18".
+ */
+export function priceAgeSummary(rows, today) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return { text: "No prices on this list", tone: "unknown", asOf: null, age: null };
+  const counts = new Map();
+  for (const row of list) {
+    const asOf = row?.asOf;
+    if (ageDays(asOf, today) == null) continue;
+    counts.set(asOf, (counts.get(asOf) || 0) + 1);
+  }
+  if (!counts.size) return { text: "Prices have no date", tone: "unknown", asOf: null, age: null };
+  let bestDate = null;
+  let bestN = 0;
+  for (const [date, n] of counts) {
+    if (n > bestN || (n === bestN && date > bestDate)) {
+      bestDate = date;
+      bestN = n;
+    }
+  }
+  const when = shortDate(bestDate, today);
+  const age = ageDays(bestDate, today);
+  let text;
+  if (bestN === list.length) text = `Prices from ${when}`;
+  else if (bestN * 2 > list.length) text = `Prices mostly from ${when}`;
+  else if (counts.size === 1) text = `Some prices from ${when}`;
+  else text = "Prices from several dates";
+  const tone = text === "Prices from several dates" ? "unknown" : (age > STALE_DAYS ? "stale" : "fresh");
+  return { text, tone, asOf: bestDate, age };
 }
 
 export function sourceDetail(source, asOf, n) {

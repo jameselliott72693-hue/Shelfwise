@@ -15,7 +15,7 @@ const PANEL_IDS = new Set(PANELS.map((panel) => panel.id));
 const OPEN_KEY = /^[a-z][a-z0-9:-]{0,40}$/i;
 
 export function defaultUi() {
-  return { panel: "rank", rankAll: false, open: {} };
+  return { panel: "rank", rankAll: false, open: {}, snapOnly: false };
 }
 
 export function sanitizeUi(raw) {
@@ -33,6 +33,7 @@ export function sanitizeUi(raw) {
     panel: PANEL_IDS.has(raw.panel) ? raw.panel : base.panel,
     rankAll: raw.rankAll === true,
     open,
+    snapOnly: raw.snapOnly === true,
   };
 }
 

@@ -57,6 +57,7 @@ export function defaultState() {
     editorStoreId: null,
     editorAll: false,
     geoError: "",
+    watch: [],
   };
 }
 
@@ -158,6 +159,51 @@ function cleanLiveGas(raw) {
   };
 }
 
+const WATCH_SOURCES = new Set(["yours", "receipt", "community", "ad", "estimate", "card", ""]);
+
+function isoOrEmpty(value) {
+  const text = String(value || "");
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : "";
+}
+
+function moneyOrNull(value) {
+  if (value == null || value === "") return null;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0 || number > 500) return null;
+  return Math.round(number * 100) / 100;
+}
+
+function cleanId(value) {
+  return typeof value === "string" ? value.slice(0, 40) : "";
+}
+
+export function cleanWatch(raw) {
+  if (!Array.isArray(raw)) return [];
+  const rows = [];
+  const seen = new Set();
+  for (const row of raw.slice(0, 40)) {
+    const itemId = row?.itemId;
+    const tier = row?.tier;
+    if (!itemById[itemId] || !TIERS.has(tier)) continue;
+    const key = `${itemId}:${tier}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const source = WATCH_SOURCES.has(row?.sourceAtStar) ? row.sourceAtStar : "";
+    rows.push({
+      itemId,
+      tier,
+      starredAt: isoOrEmpty(row?.starredAt),
+      priceAtStar: moneyOrNull(row?.priceAtStar),
+      storeAtStar: cleanId(row?.storeAtStar),
+      sourceAtStar: source,
+      asOfAtStar: isoOrEmpty(row?.asOfAtStar),
+      lastSeenPrice: moneyOrNull(row?.lastSeenPrice),
+      lastSeenStore: cleanId(row?.lastSeenStore),
+    });
+  }
+  return rows;
+}
+
 function cleanOverrides(raw) {
   const overrides = {};
   if (!raw || typeof raw !== "object") return overrides;
@@ -212,6 +258,7 @@ export function sanitizeState(raw) {
     selectedStoreId: typeof raw.selectedStoreId === "string" ? raw.selectedStoreId : null,
     editorStoreId: typeof raw.editorStoreId === "string" ? raw.editorStoreId : null,
     editorAll: Boolean(raw.editorAll),
+    watch: cleanWatch(raw.watch),
   };
 }
 
@@ -257,6 +304,7 @@ export function saveState(state) {
     selectedStoreId: state.selectedStoreId,
     editorStoreId: state.editorStoreId,
     editorAll: state.editorAll,
+    watch: cleanWatch(state.watch),
   };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
 }
