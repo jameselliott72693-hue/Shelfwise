@@ -1,4 +1,9 @@
-/** Catalog of comparable packages. Brand names are labels for the tier, not a claim that every store stocks that exact recipe. */
+/**
+ * Catalog of comparable packages. Brand names are labels for the tier, not a claim that every store stocks that exact recipe.
+ * Sizes are the package already on the row. "fl oz", gal, and pint are volume. Bare oz and lb are weight.
+ * Fluid labels were clarified only for standard liquid packs (juice, soda, water, broth, oil, ice cream, dish soap).
+ * SNAP follows the aisle unless an item sets snap to true or false.
+ */
 
 export const FULL = ["walmart", "foodlion", "target", "lowes", "harristeeter", "publix"];
 export const ALL = ["aldi", "lidl", "walmart", "foodlion", "target", "lowes", "harristeeter", "publix"];
@@ -53,33 +58,33 @@ export const items = [
   item({ id: "cheddar", name: "Sharp cheddar", size: "8 oz", aisle: "Dairy", base: 2.79, nameBase: 3.79, premiumBase: 5.49, brands: { store: "Store cheddar", name: "Kraft", premium: "Cabot" }, tags: ["Kraft", "Cabot"], storeBrands: { aldi: "Happy Farms" } }),
   item({ id: "yogurt", name: "Plain Greek yogurt", size: "32 oz", aisle: "Dairy", base: 4.99, nameBase: 5.99, premiumBase: 6.79, brands: { store: "Store Greek yogurt", name: "Fage", premium: "Organic Greek yogurt" }, tags: ["Fage", "Chobani"], storeBrands: { aldi: "Friendly Farms" } }),
   item({ id: "butter", name: "Salted butter", size: "1 lb", aisle: "Dairy", base: 4.49, nameBase: 5.49, premiumBase: 6.29, brands: { store: "Store butter", name: "Land O Lakes", premium: "European-style butter" }, tags: ["Land O Lakes"], storeBrands: { aldi: "Countryside Creamery" } }),
-  item({ id: "oj", name: "Orange juice", size: "52 oz", aisle: "Drinks", base: 3.79, nameBase: 4.89, premiumBase: 5.49, brands: { store: "Store orange juice", name: "Tropicana", premium: "Not-from-concentrate juice" }, tags: ["Tropicana"] }),
+  item({ id: "oj", name: "Orange juice", size: "52 fl oz", aisle: "Drinks", base: 3.79, nameBase: 4.89, premiumBase: 5.49, brands: { store: "Store orange juice", name: "Tropicana", premium: "Not-from-concentrate juice" }, tags: ["Tropicana"] }),
   item({ id: "cereal", name: "Toasted oat cereal", size: "18 oz", aisle: "Pantry", base: 2.69, nameBase: 4.79, premiumBase: 5.49, brands: { store: "Store toasted oats", name: "Cheerios", premium: "Organic toasted oats" }, tags: ["Cheerios", "Millville", "Crownfield"], storeBrands: { aldi: "Millville", lidl: "Crownfield", walmart: "Great Value", target: "Good & Gather" } }),
   item({ id: "oats", name: "Old-fashioned oats", size: "18 oz", aisle: "Pantry", base: 2.49, nameBase: 3.79, premiumBase: 4.99, brands: { store: "Store oats", name: "Quaker", premium: "Organic oats" }, tags: ["Quaker"] }),
   item({ id: "pasta", name: "Spaghetti", size: "16 oz", aisle: "Pantry", base: 1.19, nameBase: 1.89, premiumBase: 2.79, brands: { store: "Store spaghetti", name: "Barilla", premium: "Bronze-cut spaghetti" }, tags: ["Barilla"] }),
   item({ id: "sauce", name: "Marinara sauce", size: "24 oz", aisle: "Pantry", base: 1.79, nameBase: 2.49, premiumBase: 8.49, brands: { store: "Store marinara", name: "Prego", premium: "Rao's" }, tags: ["Prego", "Rao's"] }),
   item({ id: "rice", name: "Long grain white rice", size: "2 lb", aisle: "Pantry", base: 2.19, nameBase: 2.99, brands: { store: "Store rice", name: "Mahatma", premium: "" }, tags: ["Mahatma"] }),
   item({ id: "coffee", name: "Ground coffee", size: "12 oz", aisle: "Pantry", base: 5.49, nameBase: 6.99, premiumBase: 9.99, brands: { store: "Store coffee", name: "Maxwell House", premium: "Starbucks" }, tags: ["Maxwell House", "Starbucks"] }),
-  item({ id: "coke", name: "Cola", size: "12 × 12 oz cans", premiumSize: "6 × 12 oz glass bottles", aisle: "Drinks", base: 4.79, nameBase: 8.49, nameAt: ALL, premiumBase: 7.49, brands: { store: "Store cola", name: "Coca-Cola", premium: "Coca-Cola glass bottles" }, tags: ["Coca-Cola", "Coke"] }),
-  item({ id: "water", name: "Spring water", size: "24 pack, 16.9 oz", aisle: "Drinks", base: 3.99, nameBase: 5.49, brands: { store: "Store water", name: "Dasani", premium: "" }, tags: ["Dasani"], storeBrands: { aldi: "PurAqua" } }),
+  item({ id: "coke", name: "Cola", size: "12 × 12 fl oz", premiumSize: "6 × 12 fl oz", aisle: "Drinks", base: 4.79, nameBase: 8.49, nameAt: ALL, premiumBase: 7.49, brands: { store: "Store cola", name: "Coca-Cola", premium: "Coca-Cola glass bottles" }, tags: ["Coca-Cola", "Coke"] }),
+  item({ id: "water", name: "Spring water", size: "24 × 16.9 fl oz", aisle: "Drinks", base: 3.99, nameBase: 5.49, brands: { store: "Store water", name: "Dasani", premium: "" }, tags: ["Dasani"], storeBrands: { aldi: "PurAqua" } }),
   item({ id: "chips", name: "Potato chips", size: "8 oz", aisle: "Pantry", base: 2.79, nameBase: 3.79, premiumBase: 4.29, brands: { store: "Store chips", name: "Lay's", premium: "Kettle-cooked chips" }, tags: ["Lay's", "Lays"] }),
   item({ id: "mayo", name: "Mayonnaise", size: "32 oz", aisle: "Pantry", base: 3.29, nameBase: 5.49, premiumBase: 7.99, brands: { store: "Store mayonnaise", name: "Duke's", premium: "Avocado-oil mayo" }, tags: ["Duke's", "Dukes"] }),
   item({ id: "ketchup", name: "Ketchup", size: "20 oz", aisle: "Pantry", base: 1.99, nameBase: 2.79, nameAt: ALL, brands: { store: "Store ketchup", name: "Heinz", premium: "" }, tags: ["Heinz"] }),
   item({ id: "buns", name: "Hamburger buns", size: "8 count", aisle: "Pantry", base: 1.69, nameBase: 2.79, brands: { store: "Store buns", name: "Ball Park", premium: "" }, tags: ["Ball Park"] }),
   item({ id: "pb", name: "Peanut butter", size: "16 oz", aisle: "Pantry", base: 2.19, nameBase: 3.29, premiumBase: 5.49, brands: { store: "Store peanut butter", name: "Jif", premium: "Natural peanut butter" }, tags: ["Jif"] }),
   item({ id: "beans", name: "Black beans", size: "15 oz", aisle: "Pantry", base: 0.92, nameBase: 1.39, brands: { store: "Store black beans", name: "Bush's", premium: "" }, tags: ["Bush's", "Bushs"] }),
-  item({ id: "oil", name: "Vegetable oil", size: "48 oz", aisle: "Pantry", base: 4.29, brands: { store: "Store vegetable oil", name: "", premium: "" } }),
+  item({ id: "oil", name: "Vegetable oil", size: "48 fl oz", aisle: "Pantry", base: 4.29, brands: { store: "Store vegetable oil", name: "", premium: "" } }),
   item({ id: "tuna", name: "Chunk light tuna", size: "5 oz", aisle: "Pantry", base: 1.09, nameBase: 1.39, brands: { store: "Store tuna", name: "StarKist", premium: "" }, tags: ["StarKist"] }),
-  item({ id: "broth", name: "Chicken broth", size: "32 oz", aisle: "Pantry", base: 1.69, nameBase: 2.19, brands: { store: "Store broth", name: "Swanson", premium: "" }, tags: ["Swanson"] }),
+  item({ id: "broth", name: "Chicken broth", size: "32 fl oz", aisle: "Pantry", base: 1.69, nameBase: 2.19, brands: { store: "Store broth", name: "Swanson", premium: "" }, tags: ["Swanson"] }),
   item({ id: "flour", name: "All-purpose flour", size: "5 lb", aisle: "Pantry", base: 3.19, nameBase: 5.49, premiumBase: 6.49, brands: { store: "Store flour", name: "King Arthur", premium: "Organic all-purpose flour" }, tags: ["King Arthur"] }),
-  item({ id: "icecream", name: "Vanilla ice cream", size: "48 oz", aisle: "Frozen", base: 3.49, nameBase: 4.79, brands: { store: "Store vanilla", name: "Breyers", premium: "" }, tags: ["Breyers"] }),
+  item({ id: "icecream", name: "Vanilla ice cream", size: "48 fl oz", aisle: "Frozen", base: 3.49, nameBase: 4.79, brands: { store: "Store vanilla", name: "Breyers", premium: "" }, tags: ["Breyers"] }),
   item({ id: "pint", name: "Ice cream pint", size: "1 pint", aisle: "Frozen", base: 1.79, nameBase: 4.49, brands: { store: "Store pint", name: "Ben & Jerry's", premium: "" }, tags: ["Ben & Jerry's", "Ben and Jerry's"] }),
   item({ id: "pizza", name: "Frozen cheese pizza", size: "1 pizza", aisle: "Frozen", base: 4.29, nameBase: 6.49, brands: { store: "Store pizza", name: "DiGiorno", premium: "" }, tags: ["DiGiorno"] }),
   item({ id: "frozveg", name: "Frozen mixed vegetables", size: "16 oz", aisle: "Frozen", base: 1.29, nameBase: 1.99, brands: { store: "Store mixed vegetables", name: "Birds Eye", premium: "" }, tags: ["Birds Eye", "BirdsEye"] }),
   item({ id: "detergent", name: "Laundry detergent", size: "92 fl oz", aisle: "Household", base: 8.49, nameBase: 12.99, premiumBase: 16.99, brands: { store: "Store detergent", name: "Tide", premium: "Persil" }, tags: ["Tide", "Persil", "Tandil"], storeBrands: { aldi: "Tandil", lidl: "W5", walmart: "Great Value", target: "Up & Up", foodlion: "Food Lion", lowes: "Lowes Foods", harristeeter: "Harris Teeter", publix: "Publix" } }),
   item({ id: "towels", name: "Paper towels", size: "6 double rolls", aisle: "Household", base: 6.99, nameBase: 9.49, brands: { store: "Store paper towels", name: "Bounty", premium: "" }, tags: ["Bounty"], storeBrands: { target: "Up & Up", aldi: "Boulder" } }),
   item({ id: "tp", name: "Bath tissue", size: "12 double rolls", aisle: "Household", base: 7.49, nameBase: 9.99, brands: { store: "Store bath tissue", name: "Charmin", premium: "" }, tags: ["Charmin"], storeBrands: { target: "Up & Up" } }),
-  item({ id: "dish", name: "Dish soap", size: "24 oz", aisle: "Household", base: 2.49, nameBase: 3.49, brands: { store: "Store dish soap", name: "Dawn", premium: "" }, tags: ["Dawn"], storeBrands: { target: "Up & Up" } }),
+  item({ id: "dish", name: "Dish soap", size: "24 fl oz", aisle: "Household", base: 2.49, nameBase: 3.49, brands: { store: "Store dish soap", name: "Dawn", premium: "" }, tags: ["Dawn"], storeBrands: { target: "Up & Up" } }),
   item({ id: "trash", name: "Trash bags", size: "40 bags", aisle: "Household", base: 6.49, nameBase: 8.49, brands: { store: "Store trash bags", name: "Glad", premium: "" }, tags: ["Glad"], storeBrands: { target: "Up & Up" } }),
   item({ id: "foil", name: "Aluminum foil", size: "75 sq ft", aisle: "Household", base: 3.79, nameBase: 4.99, brands: { store: "Store foil", name: "Reynolds", premium: "" }, tags: ["Reynolds"], storeBrands: { target: "Up & Up" } }),
 ];

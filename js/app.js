@@ -4,9 +4,11 @@ import { items, itemById, aisles, presets, presetById, brandOptions, brandLabel,
 import { PRICE_AS_OF_LABEL } from "../data/prices.js";
 import { FEE_NOTE, MEMBERSHIPS, deliveryRows } from "../data/fees.js";
 import { GAS_FALLBACK } from "../data/gas.js";
-import { scoreTrip, quoteUnit, budgetPlan, MODE_LABEL, QUALITY_RATE, qualityWord, SPLIT_MIN_SAVE, AD_FRESH_DAYS } from "./calc.js";
-import { ageDays } from "./pool.js";
-import { money, miles, esc, sourceDetail, tierLabel, listText, prettyDate } from "./format.js";
+import { scoreTrip, quoteUnit, budgetPlan, MODE_LABEL, QUALITY_RATE, qualityWord, SPLIT_MIN_SAVE } from "./calc.js";
+import { money, miles, esc, priceAge, priceAgeSummary, tierLabel, listText, prettyDate } from "./format.js";
+import { formatUnitPrice } from "./units.js";
+import { snapEligible, snapSubtotal } from "./snap.js";
+import { cheapestQuote, diffWatch, newDropCount } from "./watch.js";
 import { loadState, saveState, encodeShare, decodeShare, deviceSession } from "./storage.js";
 import { effectiveGas } from "./gas.js";
 import { backendConfigured, fetchHealth, fetchGas, fetchPrices, submitPrices, createInstacartLink } from "./remote.js";
@@ -19,6 +21,7 @@ import { groupByAisle } from "./group.js";
 import { PANELS, loadUi, saveUi } from "./ui.js";
 
 const RANK_PREVIEW = 3;
+const SNAP_NOTE = "Eligibility follows USDA rules. Check at the register.";
 const LOYALTY = [
   { id: "foodlion", name: "Food Lion MVP" },
   { id: "harristeeter", name: "Harris Teeter VIC" },
@@ -164,8 +167,10 @@ function onToggle(event) {
   if (!(details instanceof HTMLDetailsElement) || !details.isConnected) return;
   const key = details.dataset.remember;
   if (!key) return;
+  const wasOpen = Boolean(ui.open[key]);
   ui.open[key] = details.open;
   saveUi(ui);
+  if (key === "watch" && wasOpen && !details.open && acknowledgeDrops()) render();
 }
 
 function onKeyDown(event) {
@@ -186,6 +191,7 @@ function onKeyDown(event) {
 
 function openPanel(id) {
   if (!PANELS.some((panel) => panel.id === id) || ui.panel === id) return;
+  if (ui.panel === "list" && ui.open.watch) acknowledgeDrops();
   ui.panel = id;
   saveUi(ui);
   scrollPanel = true;
@@ -197,6 +203,8 @@ function remembered(key) {
 }
 
 function view(origin, result) {
+  const watched = watchRows(origin);
+  const drops = newDropCount(watched.map((row) => row.diff));
   return `
     ${updateReady ? `<div class="offline-wrap"><div class="offline-note update-note"><p>An update is ready.</p><button type="button" class="button" data-action="reload-app">Reload</button></div></div>` : ""}
     ${navigator.onLine ? "" : `<div class="offline-wrap"><p class="offline-note">Offline. Shelfwise is using the list and prices saved on this phone.</p></div>`}
@@ -206,9 +214,9 @@ function view(origin, result) {
         ${tripBar(origin)}
       </div>
       <div class="stage-main">
-        ${tabBar()}
+        ${tabBar(drops)}
         <div class="panel" ${panelAttrs("rank")}>${rankPanel(origin, result)}</div>
-        <div class="panel" ${panelAttrs("list")}>${listCard(result)}</div>
+        <div class="panel" ${panelAttrs("list")}>${listCard(result, watched, drops)}</div>
         <div class="panel" ${panelAttrs("stores")}>${storesPanel(origin, result)}</div>
         <div class="panel" ${panelAttrs("trip")}>${tripPanel(result)}</div>
         <div class="panel" ${panelAttrs("scan")}>${receiptCard()}</div>
@@ -223,13 +231,17 @@ function panelAttrs(id) {
   return `role="tabpanel" id="panel-${id}" aria-labelledby="tab-${id}" tabindex="0"${on ? "" : " hidden"}`;
 }
 
-function tabBar() {
+function tabBar(drops) {
   return `
     <nav class="tabbar" aria-label="Sections">
       <div class="tablist" role="tablist" aria-orientation="horizontal">
         ${PANELS.map((panel) => {
           const on = ui.panel === panel.id;
-          return `<button type="button" class="tab" role="tab" id="tab-${panel.id}" aria-controls="panel-${panel.id}" aria-selected="${on}" aria-label="${esc(panel.title)}" tabindex="${on ? "0" : "-1"}" data-action="panel" data-panel="${panel.id}">${esc(panel.label)}</button>`;
+          const count = panel.id === "list" ? drops : 0;
+          const label = count
+            ? `${panel.title}, ${count} new price drop${count === 1 ? "" : "s"}`
+            : panel.title;
+          return `<button type="button" class="tab" role="tab" id="tab-${panel.id}" aria-controls="panel-${panel.id}" aria-selected="${on}" aria-label="${esc(label)}" tabindex="${on ? "0" : "-1"}" data-action="panel" data-panel="${panel.id}">${esc(panel.label)}${count ? `<span class="tab-count">${count}</span>` : ""}</button>`;
         }).join("")}
       </div>
     </nav>
@@ -329,7 +341,7 @@ function settingsPanel(origin) {
         </div>
         <p class="hint">A loyalty card unlocks that store's ad estimate and takes 5% off its store brands. Aldi, Walmart, and Publix have no shelf card in this model. Walmart+ is a delivery toggle under Trip.</p>
       </details>
-      <p class="hint">Shelf lines are Triad estimates as of ${esc(PRICE_AS_OF_LABEL)} unless a tag shows a weekly ad date, your receipt, or a community date. An ad past its sale date is marked expired and left out of the total. Gas is the latest EIA weekly price on this phone. Fees are published estimates. Nothing is scraped.</p>
+      <p class="hint">Shelf lines are Triad estimates as of ${esc(PRICE_AS_OF_LABEL)} unless a tag shows a weekly ad, your receipt, a community price, or a price you typed. A price older than 14 days is shaded as stale. Typed prices have no date. An ad past its sale date is marked expired and left out of the total. Gas is the latest EIA weekly price on this phone. Fees are published estimates. Nothing is scraped.</p>
     </section>
     <footer class="site-foot">
       <p>Shelfwise compares Aldi, Lidl, Walmart, Food Lion, Harris Teeter, Lowes Foods, Target, and Publix on this phone. Shelf prices are estimates, your receipts, or community medians. No store site is scraped.</p>
@@ -350,6 +362,7 @@ function winnerCard(origin, result) {
   }
   const runnerGap = result.runnerUp ? result.runnerUp.allIn - winner.allIn : null;
   const priceGap = result.priciest && result.priciest.id !== winner.id ? result.priciest.allIn - winner.allIn : null;
+  const meta = storePriceMeta(winner);
   return `
     <article class="winner" id="results" aria-live="polite">
       <p class="eyebrow">Piedmont Triad · ${esc(MODE_LABEL[state.priority])}</p>
@@ -361,6 +374,7 @@ function winnerCard(origin, result) {
         <div><dt>Drive</dt><dd>${money(winner.drive)}</dd></div>
         <div><dt>Quality</dt><dd>${money(winner.quality)}</dd></div>
       </dl>
+      <p class="winner-note">${agePill(meta.summary)} · SNAP-eligible subtotal ${money(meta.snap.total)}</p>
       <div class="save-row">
         ${runnerGap != null ? `<p><strong>${money(runnerGap)}</strong> under ${esc(result.runnerUp.name)}</p>` : ""}
         ${priceGap != null ? `<p><strong>${money(priceGap)}</strong> under ${esc(result.priciest.name)}, the high end</p>` : ""}
@@ -443,6 +457,7 @@ function rankList(result) {
                 </span>
                 <span class="rank-money">${store.complete ? money(store.allIn) : "Partial"}</span>
                 <span class="rank-meta">Shelf ${money(store.shelf)} · Drive ${money(store.drive)} · Quality ${money(store.quality)}</span>
+                <span class="rank-meta">${storeMetaLine(store)}</span>
                 <span class="bar ${index === 0 && store.complete ? "bar-lead" : ""}" aria-hidden="true"><span style="width:${width}%"></span></span>
               </button>
             </li>
@@ -553,14 +568,9 @@ function budgetCard(origin, result) {
 }
 
 function quoteBadges(row, today) {
-  const badges = [`<span class="tag tag-${row.source}">${esc(sourceDetail(row.source, row.asOf, row.n))}</span>`];
-  if (row.source === "ad" && row.asOf) {
-    const age = ageDays(row.asOf, today);
-    if (age != null && age >= 0 && age <= AD_FRESH_DAYS) {
-      const text = age === 0 ? "Fresh today" : age === 1 ? "Fresh · 1 day old" : `Fresh · ${age} days old`;
-      badges.push(`<span class="tag tag-fresh">${text}</span>`);
-    }
-  }
+  const age = priceAge(row.source, row.asOf, today);
+  const reports = row.source === "community" && row.n ? `${row.n} community report${row.n === 1 ? "" : "s"}` : "";
+  const badges = [agePill(age, reports)];
   if (row.expiredAd) {
     const when = prettyDate(row.expiredAd.asOf);
     badges.push(`<span class="tag tag-expired">Expired ad${when ? ` · ${esc(when)}` : ""}</span>`);
@@ -568,17 +578,133 @@ function quoteBadges(row, today) {
   return `<span class="badge-row">${badges.join("")}</span>`;
 }
 
+function agePill(age, title = "") {
+  if (!age?.text) return "";
+  const stale = age.stale ? `<span class="sr-only">, older than 14 days</span>` : "";
+  const tip = title ? ` title="${esc(title)}"` : "";
+  return `<span class="age-pill age-${esc(age.tone)}"${tip}>${esc(age.text)}${stale}</span>`;
+}
+
+function snapBadge(entry) {
+  if (!snapEligible(entry)) return "";
+  return `<span class="tag tag-snap" title="SNAP/EBT eligible under USDA rules. Check at the register.">SNAP</span>`;
+}
+
+function storePriceMeta(store) {
+  const today = localToday();
+  return {
+    today,
+    summary: priceAgeSummary(store?.priced || [], today),
+    snap: snapSubtotal(store?.priced || []),
+  };
+}
+
+function storeMetaLine(store) {
+  if (!store?.priced?.length) return "";
+  const meta = storePriceMeta(store);
+  return `${agePill(meta.summary)} · SNAP-eligible subtotal ${money(meta.snap.total)}`;
+}
+
+function watchRows(origin) {
+  const options = tripOptions(origin);
+  return (state.watch || []).flatMap((entry) => {
+    const item = itemById[entry.itemId];
+    if (!item) return [];
+    const current = cheapestQuote(entry.itemId, entry.tier, options);
+    return [{ entry, item, current, diff: diffWatch(entry, current) }];
+  });
+}
+
+function acknowledgeDrops() {
+  const options = tripOptions(currentOrigin());
+  let changed = false;
+  for (const entry of state.watch || []) {
+    const current = cheapestQuote(entry.itemId, entry.tier, options);
+    const price = current ? current.price : null;
+    const storeId = current ? current.storeId : "";
+    if (entry.lastSeenPrice !== price || entry.lastSeenStore !== storeId) {
+      entry.lastSeenPrice = price;
+      entry.lastSeenStore = storeId;
+      changed = true;
+    }
+  }
+  if (changed) persist();
+  return changed;
+}
+
+function isWatched(itemId, tier) {
+  return (state.watch || []).some((row) => row.itemId === itemId && row.tier === tier);
+}
+
+function watchButton(entry, tier) {
+  const on = isWatched(entry.id, tier);
+  const verb = on ? "Remove" : "Add";
+  const where = on ? "from" : "to";
+  const name = `${entry.name}, ${tierLabel(tier).toLowerCase()}`;
+  return `<button type="button" class="icon-button" data-action="watch" data-item="${esc(entry.id)}" data-tier="${esc(tier)}" aria-pressed="${on}" aria-label="${esc(`${verb} ${name} ${where} the watch list`)}"><span aria-hidden="true">${on ? "★" : "☆"}</span></button>`;
+}
+
+function toggleWatch(itemId, tier) {
+  const entry = itemById[itemId];
+  if (!entry || !["store", "name", "premium"].includes(tier)) return;
+  const list = state.watch || [];
+  const index = list.findIndex((row) => row.itemId === itemId && row.tier === tier);
+  if (index >= 0) {
+    list.splice(index, 1);
+    state.watch = list;
+    persist();
+    render();
+    return;
+  }
+  if (list.length >= 40) {
+    toast("The watch list holds 40 items. Remove one to add another.");
+    return;
+  }
+  const current = cheapestQuote(itemId, tier, tripOptions(currentOrigin()));
+  list.push({
+    itemId,
+    tier,
+    starredAt: localToday(),
+    priceAtStar: current ? current.price : null,
+    storeAtStar: current ? current.storeId : "",
+    sourceAtStar: current ? current.source : "",
+    asOfAtStar: current?.asOf || "",
+    lastSeenPrice: current ? current.price : null,
+    lastSeenStore: current ? current.storeId : "",
+  });
+  state.watch = list;
+  persist();
+  render();
+}
+
+function sinceStarText(diff) {
+  const since = diff?.sinceStar;
+  if (!since || since.direction === "same") return "";
+  const sameAsBadge = diff.badge && since.direction === "down" && Math.abs(since.amount - diff.dropAmount) < 0.001;
+  if (sameAsBadge) return "";
+  const word = since.direction === "down" ? "Down" : "Up";
+  return `${word} ${money(since.amount)} since you starred it`;
+}
+
 function detailCard(origin, result) {
   const store = result.stores.find((entry) => entry.id === state.selectedStoreId) || result.winner || result.stores[0];
   if (!store) return "";
   const showWinner = state.selectedStoreId && result.winner && state.selectedStoreId !== result.winner.id;
-  const groups = groupByAisle(store.priced, (row) => row.lineShelf);
+  const meta = storePriceMeta(store);
+  const visible = ui.snapOnly
+    ? store.priced.filter((row) => snapEligible(itemById[row.itemId]))
+    : store.priced;
+  const groups = groupByAisle(visible, (row) => row.lineShelf);
   return `
     <section class="card" id="store-list">
       <div class="section-head">
         <h2>Priced at ${esc(store.name)}</h2>
         <p>${store.complete ? "Every line at the brand you picked." : "This chain does not sell every chosen brand. The total below skips the missing lines."}</p>
       </div>
+      <p class="meta-line">${agePill(meta.summary)}</p>
+      <p class="snap-line"><strong>SNAP-eligible subtotal ${money(meta.snap.total)}</strong></p>
+      <p class="hint">${SNAP_NOTE}</p>
+      ${ui.snapOnly ? `<p class="hint">Showing SNAP items only. <button type="button" class="text-button" data-action="snap-all">Show every item</button></p>` : ""}
       <label class="field">
         <span>Store</span>
         <select id="store-filter" data-action="select-store">
@@ -598,15 +724,17 @@ function detailCard(origin, result) {
         <ul class="lines">
           ${group.items.map(({ row }) => {
             const entry = itemById[row.itemId];
+            const unit = formatUnitPrice(row.unit, packageSize(entry, row.tier));
             return `
               <li>
                 <span>
-                  <strong>${row.qty} × ${esc(row.name)}</strong>
+                  <strong>${row.qty} × ${esc(row.name)}</strong> ${snapBadge(entry)}
                   <span class="hint">${esc(packageSize(entry, row.tier))} · ${esc(tierLabel(row.tier))} · ${esc(brandLabel(entry, store.id, row.tier))}</span>
                 </span>
                 <span class="line-price">
                   ${quoteBadges(row, localToday())}
                   <span>${money(row.unit)} <span class="hint">→ ${money(row.lineShelf)}</span></span>
+                  ${unit ? `<span class="unit-price">${esc(unit)}</span>` : ""}
                 </span>
               </li>
             `;
@@ -687,10 +815,13 @@ function aisleBlocks(prefix, groups, noun, bodyFor, printOpen = false) {
   }).join("")}</div>`;
 }
 
-function listCard(result) {
+function listCard(result, watched, drops) {
   const presetId = matchingPreset();
   const store = activeStore(result);
-  const groups = groupByAisle(state.lines, store ? (line) => lineShelf(store, line) : undefined);
+  const indexed = state.lines.map((row, lineIndex) => ({ ...row, lineIndex }));
+  const hidden = ui.snapOnly ? indexed.filter((row) => !snapEligible(itemById[row.itemId])).length : 0;
+  const shown = ui.snapOnly ? indexed.filter((row) => snapEligible(itemById[row.itemId])) : indexed;
+  const groups = groupByAisle(shown, store ? (line) => lineShelf(store, line) : undefined);
   return `
     <section class="card" id="your-list">
       <div class="section-head">
@@ -704,17 +835,28 @@ function listCard(result) {
           ${presets.map((preset) => `<option value="${preset.id}" ${presetId === preset.id ? "selected" : ""}>${esc(preset.name)}</option>`).join("")}
         </select>
       </label>
+      <label class="check">
+        <input id="snap-only" type="checkbox" data-action="snap-only" ${ui.snapOnly ? "checked" : ""}>
+        SNAP items only
+      </label>
+      <p class="hint">${SNAP_NOTE}</p>
+      ${hidden ? `<p class="hint">${hidden} item${hidden === 1 ? "" : "s"} hidden. The rank still uses the full list.</p>` : ""}
       ${store ? `<p class="hint">Category subtotals are the shelf at ${esc(store.name)}. Open a category to change quantity or brand tier.</p>` : ""}
-      ${state.lines.length ? aisleBlocks("list", groups, "item", (group) => `
+      ${shown.length ? aisleBlocks("list", groups, "item", (group) => `
         <ul class="edit-lines">
-          ${group.items.map(({ row, index }) => {
+          ${group.items.map(({ row }) => {
             const entry = row && itemById[row.itemId];
             if (!entry) return "";
+            const index = row.lineIndex;
+            const priced = store?.priced.find((item) => item.itemId === row.itemId && item.tier === row.tier);
+            const unit = priced ? formatUnitPrice(priced.unit, packageSize(entry, row.tier)) : "";
             return `
               <li>
-                <div>
-                  <strong>${esc(entry.name)}</strong>
-                  <span class="hint">${esc(packageSize(entry, row.tier))}</span>
+                ${watchButton(entry, row.tier)}
+                <div class="line-copy">
+                  <strong>${esc(entry.name)}</strong> ${snapBadge(entry)}
+                  <span class="hint">${esc(packageSize(entry, row.tier))}${unit ? ` · ${esc(unit)}` : ""}</span>
+                  ${priced ? `<span class="badge-row">${agePill(priceAge(priced.source, priced.asOf, localToday()))}</span>` : ""}
                 </div>
                 <label class="qty">
                   <span class="sr-only">Quantity of ${esc(entry.name)}</span>
@@ -733,12 +875,49 @@ function listCard(result) {
             `;
           }).join("")}
         </ul>
-      `) : `<p>Add a few items and Shelfwise will rank the eight chains.</p>`}
+      `) : `<p>${state.lines.length ? "No SNAP-eligible items on this list." : "Add a few items and Shelfwise will rank the eight chains."}</p>`}
       <details class="fold" data-remember="catalog" ${remembered("catalog")}>
         <summary>Add an item</summary>
         ${catalogBlock()}
       </details>
+      ${watchCard(watched, drops)}
     </section>
+  `;
+}
+
+function watchCard(watched, drops) {
+  const countLabel = watched.length ? `${watched.length} item${watched.length === 1 ? "" : "s"}` : "None";
+  const dropLabel = drops ? ` · ${drops} new` : "";
+  return `
+    <details class="fold" id="watch-list" data-remember="watch" ${remembered("watch")}>
+      <summary>
+        <span class="aisle-name">Watch list</span>
+        <span class="aisle-meta">${esc(countLabel + dropLabel)}</span>
+      </summary>
+      <p class="hint">The cheapest store right now, saved on this phone. A drop is versus the price when you starred it, or the last time you closed this list.</p>
+      ${watched.length ? `
+        <ul class="watch-list">
+          ${watched.map(({ entry, item, current, diff }) => {
+            const unit = current ? formatUnitPrice(current.price, packageSize(item, entry.tier)) : "";
+            const since = sinceStarText(diff);
+            const age = current ? priceAge(current.source, current.asOf, localToday()) : null;
+            return `
+              <li class="watch-row">
+                ${watchButton(item, entry.tier)}
+                <div class="line-copy">
+                  <strong>${esc(item.name)}</strong> ${snapBadge(item)}
+                  <span class="hint">${esc(tierLabel(entry.tier))} · ${esc(packageSize(item, entry.tier))}${unit ? ` · ${esc(unit)}` : ""}</span>
+                  ${diff.badge ? `<span class="tag tag-drop">${esc(diff.badge)}</span>` : ""}
+                  ${current ? `<span class="hint">${esc(current.storeName)} · ${money(current.price)}</span>` : `<span class="hint">No price at these chains for this brand.</span>`}
+                  ${age ? `<span class="badge-row">${agePill(age, current?.source === "community" && current.n ? `${current.n} community reports` : "")}</span>` : ""}
+                  ${since ? `<span class="hint">${esc(since)}</span>` : ""}
+                </div>
+              </li>
+            `;
+          }).join("")}
+        </ul>
+      ` : `<p class="hint">Star an item here or under Add an item. Shelfwise keeps the list on this phone.</p>`}
+    </details>
   `;
 }
 
@@ -779,12 +958,18 @@ function catalogBlock() {
       </div>
       ${matches.length ? `
         <ul class="catalog-list">
-          ${matches.map((entry) => `
+          ${matches.map((entry) => {
+            const tier = addTier(entry);
+            return `
             <li>
-              <span><strong>${esc(entry.name)}</strong> <span class="hint">${esc(entry.aisle)} · ${esc(entry.size)}${entry.brands.name ? ` · ${esc(entry.brands.name)}` : ""}</span></span>
-              <button type="button" class="button" data-action="add" data-item="${entry.id}">Add</button>
+              <span><strong>${esc(entry.name)}</strong> ${snapBadge(entry)} <span class="hint">${esc(entry.aisle)} · ${esc(entry.size)}${entry.brands.name ? ` · ${esc(entry.brands.name)}` : ""}</span></span>
+              <span class="row-actions">
+                ${watchButton(entry, tier)}
+                <button type="button" class="button" data-action="add" data-item="${entry.id}">Add</button>
+              </span>
             </li>
-          `).join("")}
+          `;
+          }).join("")}
         </ul>
       ` : `<p class="hint">Search, or choose a brand or aisle. Produce, meat, frozen, pantry, and household are all in the catalog.</p>`}
     </div>
@@ -844,13 +1029,14 @@ function priceRow(storeId, entry, tier) {
   });
   const yours = state.overrides?.[storeId]?.[entry.id]?.[tier];
   const inputId = `px-${storeId}-${entry.id}-${tier}`;
+  const unit = model ? formatUnitPrice(model.price, packageSize(entry, tier)) : "";
   return `
     <div class="price-row" role="row">
       <span role="cell">
-        <strong>${esc(entry.name)}</strong>
+        <strong>${esc(entry.name)}</strong> ${snapBadge(entry)}
         <span class="hint">${esc(tierLabel(tier))} · ${esc(brandLabel(entry, storeId, tier))} · ${esc(packageSize(entry, tier))}</span>
       </span>
-      <span role="cell">${model ? `${money(model.price)} ${quoteBadges(model, localToday())}` : "Not carried"}</span>
+      <span role="cell">${model ? `${money(model.price)} ${quoteBadges(model, localToday())}${unit ? `<span class="unit-price">${esc(unit)}</span>` : ""}` : "Not carried"}</span>
       <span role="cell">
         <label class="sr-only" for="${inputId}">Your price for ${esc(entry.name)}, ${esc(tierLabel(tier))}, at this store</label>
         <input id="${inputId}" inputmode="decimal" data-action="override" data-store="${storeId}" data-item="${entry.id}" data-tier="${tier}" value="${yours != null ? yours : ""}">
@@ -1177,6 +1363,12 @@ function onClick(event) {
     state.lines.splice(Number(button.dataset.index), 1);
     persist();
     render();
+  } else if (action === "watch") {
+    toggleWatch(button.dataset.item, button.dataset.tier);
+  } else if (action === "snap-all") {
+    ui.snapOnly = false;
+    saveUi(ui);
+    render();
   } else if (action === "add") {
     const entry = itemById[button.dataset.item];
     const tier = addTier(entry);
@@ -1279,6 +1471,10 @@ function onChange(event) {
   } else if (action === "ads") {
     state.weeklyAds = input.checked;
     persist();
+    render();
+  } else if (action === "snap-only") {
+    ui.snapOnly = input.checked;
+    saveUi(ui);
     render();
   } else if (action === "budget") {
     state.budgetOn = input.checked;
