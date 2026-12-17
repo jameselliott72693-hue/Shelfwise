@@ -1,6 +1,6 @@
 import { towns, townById } from "../data/towns.js";
 import { chains, chainById } from "../data/stores.js";
-import { items, itemById, aisles, presets, presetById, brandOptions, brandLabel, packageSize, cloneLines } from "../data/items.js";
+import { items, itemById, aisles, presets, presetById, brandOptions, brandLabel, packageSize, cloneLines, aisleLabel, filterCatalog, aisleCounts } from "../data/items.js";
 import { PRICE_AS_OF_LABEL } from "../data/prices.js";
 import { FEE_NOTE, MEMBERSHIPS, deliveryRows } from "../data/fees.js";
 import { GAS_FALLBACK } from "../data/gas.js";
@@ -9,7 +9,7 @@ import { money, miles, esc, priceAge, priceAgeSummary, tierLabel, listText, pret
 import { formatUnitPrice } from "./units.js";
 import { snapEligible, snapSubtotal } from "./snap.js";
 import { cheapestQuote, diffWatch, newDropCount } from "./watch.js";
-import { loadState, saveState, encodeShare, decodeShare, deviceSession } from "./storage.js";
+import { loadState, saveState, encodeShare, decodeShare, deviceSession, addLine, setLineTier, useStoreBrand, LIST_LIMIT } from "./storage.js";
 import { effectiveGas } from "./gas.js";
 import { backendConfigured, fetchHealth, fetchGas, fetchPrices, submitPrices, createInstacartLink } from "./remote.js";
 import { parseReceiptText } from "./receipt.js";
@@ -50,6 +50,8 @@ if (shared) {
 }
 
 let renderTimer = 0;
+let catalogFrame = 0;
+const SEARCH_CAP = 36;
 let toastTimer = 0;
 let installEvent = null;
 let updateReady = false;
@@ -125,6 +127,7 @@ function scheduleRender() {
 
 function render() {
   clearTimeout(renderTimer);
+  cancelAnimationFrame(catalogFrame);
   rendering = true;
   try {
   const active = document.activeElement;
@@ -154,7 +157,7 @@ function render() {
     target?.scrollIntoView({ block: "start", behavior: "instant" });
     scrollPanel = false;
   } else {
-    window.scrollTo(0, scrollY);
+    window.scrollTo({ top: scrollY, left: 0, behavior: "instant" });
   }
   } finally {
     rendering = false;
@@ -168,9 +171,11 @@ function onToggle(event) {
   const key = details.dataset.remember;
   if (!key) return;
   const wasOpen = Boolean(ui.open[key]);
+  if (wasOpen === details.open) return;
   ui.open[key] = details.open;
   saveUi(ui);
   if (key === "watch" && wasOpen && !details.open && acknowledgeDrops()) render();
+  else if (key.startsWith("editor:")) render();
 }
 
 function onKeyDown(event) {
@@ -215,12 +220,12 @@ function view(origin, result) {
       </div>
       <div class="stage-main">
         ${tabBar(drops)}
-        <div class="panel" ${panelAttrs("rank")}>${rankPanel(origin, result)}</div>
-        <div class="panel" ${panelAttrs("list")}>${listCard(result, watched, drops)}</div>
-        <div class="panel" ${panelAttrs("stores")}>${storesPanel(origin, result)}</div>
-        <div class="panel" ${panelAttrs("trip")}>${tripPanel(result)}</div>
-        <div class="panel" ${panelAttrs("scan")}>${receiptCard()}</div>
-        <div class="panel" ${panelAttrs("more")}>${settingsPanel(origin)}</div>
+        <div class="panel" ${panelAttrs("rank")}>${ui.panel === "rank" ? rankPanel(origin, result) : ""}</div>
+        <div class="panel" ${panelAttrs("list")}>${ui.panel === "list" ? listCard(result, watched, drops) : ""}</div>
+        <div class="panel" ${panelAttrs("stores")}>${ui.panel === "stores" ? storesPanel(origin, result) : ""}</div>
+        <div class="panel" ${panelAttrs("trip")}>${ui.panel === "trip" ? tripPanel(result) : ""}</div>
+        <div class="panel" ${panelAttrs("scan")}>${ui.panel === "scan" ? receiptCard() : ""}</div>
+        <div class="panel" ${panelAttrs("more")}>${ui.panel === "more" ? settingsPanel(origin) : ""}</div>
       </div>
     </div>
   `;
@@ -799,17 +804,20 @@ function aisleMeta(group, noun) {
   return bits.join(" · ");
 }
 
-function aisleBlocks(prefix, groups, noun, bodyFor, printOpen = false) {
+function aisleBlocks(prefix, groups, noun, bodyFor, printOpen = false, lazy = false, startOpen = false) {
   if (!groups.length) return `<p class="hint">Nothing in this list yet.</p>`;
   return `<div class="aisle-groups">${groups.map((group) => {
     const key = `${prefix}:${group.aisle}`;
+    const known = Object.prototype.hasOwnProperty.call(ui.open, key);
+    const open = known ? Boolean(ui.open[key]) : startOpen;
+    const body = lazy && !open ? "" : bodyFor(group);
     return `
-      <details class="aisle${printOpen ? " print-open" : ""}" data-remember="${esc(key)}" ${remembered(key)}>
+      <details class="aisle${printOpen ? " print-open" : ""}" data-remember="${esc(key)}" ${open ? "open" : ""}>
         <summary>
-          <span class="aisle-name">${esc(group.aisle)}</span>
+          <span class="aisle-name">${esc(aisleLabel(group.aisle))}</span>
           <span class="aisle-meta">${esc(aisleMeta(group, noun))}</span>
         </summary>
-        ${bodyFor(group)}
+        ${body}
       </details>
     `;
   }).join("")}</div>`;
@@ -921,31 +929,66 @@ function watchCard(watched, drops) {
   `;
 }
 
+function catalogItemsHtml(entries) {
+  return `<ul class="catalog-list">${entries.map((entry) => {
+    const tier = addTier(entry);
+    return `
+      <li>
+        <span class="line-copy"><strong>${esc(entry.name)}</strong> ${snapBadge(entry)} <span class="hint">${esc(aisleLabel(entry.aisle))} · ${esc(entry.size)}${entry.brands.name ? ` · ${esc(entry.brands.name)}` : ""}</span></span>
+        <span class="row-actions">
+          ${watchButton(entry, tier)}
+          <button type="button" class="button" data-action="add" data-item="${esc(entry.id)}">Add</button>
+        </span>
+      </li>
+    `;
+  }).join("")}</ul>`;
+}
+
+function catalogResultsHtml() {
+  const query = state.catalogQuery.trim();
+  const aisle = state.catalogAisle;
+  const brand = state.catalogBrand;
+  if (!query && !aisle && !brand) {
+    const counts = aisleCounts();
+    return `
+      <div class="aisle-picks" role="group" aria-label="Aisles">
+        ${aisles.map((name) => `
+          <button type="button" class="aisle-pick" data-action="aisle-pick" data-aisle="${esc(name)}">${esc(aisleLabel(name))}<span class="aisle-pick-count">${counts[name] || 0}</span></button>
+        `).join("")}
+      </div>
+      <p class="hint">Pick an aisle or search. Every item has a store-brand price at all eight chains.</p>
+    `;
+  }
+  const matches = filterCatalog({ query, aisle, brand });
+  const cap = Boolean(query) && !aisle && matches.length > SEARCH_CAP;
+  const shown = cap ? matches.slice(0, SEARCH_CAP) : matches;
+  const more = matches.length - shown.length;
+  const clear = `<button type="button" class="text-button" data-action="catalog-clear">Clear search</button>`;
+  if (!shown.length) {
+    return `${clear}<p class="hint" role="status">Nothing matches. Try a shorter name or another aisle.</p>`;
+  }
+  const note = `<p class="hint" role="status">${shown.length} item${shown.length === 1 ? "" : "s"}${more ? `. ${more} more — add an aisle or keep typing.` : ""}</p>`;
+  const rows = shown.map((entry) => ({ itemId: entry.id }));
+  const groups = groupByAisle(rows);
+  const body = groups.length > 1
+    ? aisleBlocks("find", groups, "item", (group) => catalogItemsHtml(group.items.map((item) => item.entry).filter(Boolean)), false, false, true)
+    : catalogItemsHtml(shown);
+  return `${clear}${note}${body}`;
+}
+
 function catalogBlock() {
-  const query = state.catalogQuery.trim().toLowerCase();
-  const matches = items.filter((entry) => {
-    if (state.catalogAisle && entry.aisle !== state.catalogAisle) return false;
-    if (state.catalogBrand) {
-      const brand = state.catalogBrand.toLowerCase();
-      const hay = [entry.brands.name, entry.brands.premium, ...entry.tags].join(" ").toLowerCase();
-      if (!hay.includes(brand)) return false;
-    }
-    if (!query) return Boolean(state.catalogAisle || state.catalogBrand);
-    const blob = `${entry.name} ${entry.size} ${entry.brands.name} ${entry.brands.premium} ${entry.tags.join(" ")}`.toLowerCase();
-    return blob.includes(query);
-  }).slice(0, 24);
   return `
     <div class="catalog">
       <label class="field">
         <span>Search items or brands</span>
-        <input id="catalog-search" type="search" value="${esc(state.catalogQuery)}" data-action="search" placeholder="Cheerios, chicken, Tide">
+        <input id="catalog-search" type="search" enterkeyhint="search" value="${esc(state.catalogQuery)}" data-action="search" placeholder="Milk, Tide, baby food" autocomplete="off">
       </label>
       <div class="toolbar-row">
         <label class="field">
           <span>Aisle</span>
           <select id="catalog-aisle" data-action="aisle">
             <option value="">All aisles</option>
-            ${aisles.map((aisle) => `<option value="${esc(aisle)}" ${state.catalogAisle === aisle ? "selected" : ""}>${esc(aisle)}</option>`).join("")}
+            ${aisles.map((aisle) => `<option value="${esc(aisle)}" ${state.catalogAisle === aisle ? "selected" : ""}>${esc(aisleLabel(aisle))}</option>`).join("")}
           </select>
         </label>
         <label class="field">
@@ -956,22 +999,7 @@ function catalogBlock() {
           </select>
         </label>
       </div>
-      ${matches.length ? `
-        <ul class="catalog-list">
-          ${matches.map((entry) => {
-            const tier = addTier(entry);
-            return `
-            <li>
-              <span><strong>${esc(entry.name)}</strong> ${snapBadge(entry)} <span class="hint">${esc(entry.aisle)} · ${esc(entry.size)}${entry.brands.name ? ` · ${esc(entry.brands.name)}` : ""}</span></span>
-              <span class="row-actions">
-                ${watchButton(entry, tier)}
-                <button type="button" class="button" data-action="add" data-item="${entry.id}">Add</button>
-              </span>
-            </li>
-          `;
-          }).join("")}
-        </ul>
-      ` : `<p class="hint">Search, or choose a brand or aisle. Produce, meat, frozen, pantry, and household are all in the catalog.</p>`}
+      <div id="catalog-results">${catalogResultsHtml()}</div>
     </div>
   `;
 }
@@ -1012,7 +1040,7 @@ function editorCard(result) {
           </div>
           ${group.items.map(({ row }) => priceRow(chain.id, row.entry, row.tier)).join("")}
         </div>
-      `)}
+      `, false, true)}
     </details>
   `;
 }
@@ -1223,6 +1251,17 @@ function receiptCard() {
   `;
 }
 
+let receiptOptionHtml = "";
+
+function receiptItemOptions(selected) {
+  if (!receiptOptionHtml) {
+    receiptOptionHtml = items.map((entry) => `<option value="${esc(entry.id)}">${esc(entry.name)}</option>`).join("");
+  }
+  const blank = `<option value="">Not a Shelfwise item</option>`;
+  if (!selected) return blank + receiptOptionHtml;
+  return blank + receiptOptionHtml.replace(`value="${selected}">`, `value="${selected}" selected>`);
+}
+
 function receiptReview() {
   const shareReady = backendConfigured();
   return `
@@ -1253,8 +1292,7 @@ function receiptReview() {
           <p class="hint">${esc(row.raw)}</p>
           <label class="field">Shelfwise item
             <select data-action="receipt-item" data-index="${index}">
-              <option value="">Not a Shelfwise item</option>
-              ${items.map((entry) => `<option value="${entry.id}" ${row.itemId === entry.id ? "selected" : ""}>${esc(entry.name)}</option>`).join("")}
+              ${receiptItemOptions(row.itemId)}
             </select>
           </label>
           <div class="toolbar-row">
@@ -1371,11 +1409,26 @@ function onClick(event) {
     render();
   } else if (action === "add") {
     const entry = itemById[button.dataset.item];
-    const tier = addTier(entry);
-    const existing = state.lines.find((line) => line.itemId === entry.id && line.tier === tier);
-    if (existing) existing.qty = Math.min(99, existing.qty + 1);
-    else state.lines.push({ itemId: entry.id, qty: 1, tier });
+    if (!entry) return;
+    const result = addLine(state.lines, entry.id, addTier(entry));
+    if (!result.added && result.reason === "limit") {
+      toast(`A list holds ${LIST_LIMIT} lines. Remove one to add another.`);
+      return;
+    }
+    if (!result.added && result.reason === "qty") {
+      toast("Quantity stays at 99.");
+      return;
+    }
+    state.lines = result.lines;
     persist();
+    render();
+  } else if (action === "aisle-pick") {
+    state.catalogAisle = button.dataset.aisle || "";
+    render();
+  } else if (action === "catalog-clear") {
+    state.catalogQuery = "";
+    state.catalogAisle = "";
+    state.catalogBrand = "";
     render();
   } else if (action === "brand") {
     state.catalogBrand = button.dataset.brand || "";
@@ -1394,8 +1447,8 @@ function onClick(event) {
     persist();
     render();
   } else if (action === "apply-swap") {
-    const line = state.lines.find((entry) => entry.itemId === button.dataset.item && entry.tier === button.dataset.from);
-    if (line) line.tier = "store";
+    const index = state.lines.findIndex((entry) => entry.itemId === button.dataset.item && entry.tier === button.dataset.from);
+    if (index >= 0) state.lines = setLineTier(state.lines, index, "store");
     persist();
     render();
   } else if (action === "fill-store-brand") {
@@ -1403,10 +1456,7 @@ function onClick(event) {
     const result = scoreTrip(tripOptions(origin));
     const store = result.stores.find((entry) => entry.id === (state.selectedStoreId || result.winner?.id));
     if (!store) return;
-    for (const missing of store.missing) {
-      const line = state.lines.find((entry) => entry.itemId === missing.itemId && entry.tier === missing.tier);
-      if (line) line.tier = "store";
-    }
+    state.lines = useStoreBrand(state.lines, store.missing);
     persist();
     render();
   } else if (action === "download") {
@@ -1485,7 +1535,7 @@ function onChange(event) {
     persist();
     render();
   } else if (action === "tier") {
-    state.lines[Number(input.dataset.index)].tier = input.value;
+    state.lines = setLineTier(state.lines, Number(input.dataset.index), input.value);
     persist();
     render();
   } else if (action === "aisle") {
@@ -1562,7 +1612,16 @@ function onInput(event) {
   const action = input.dataset.action;
   if (action === "search") {
     state.catalogQuery = input.value;
-    scheduleRender();
+    if (ui.panel !== "list") return;
+    cancelAnimationFrame(catalogFrame);
+    catalogFrame = requestAnimationFrame(() => {
+      const node = document.getElementById("catalog-results");
+      if (!node) {
+        render();
+        return;
+      }
+      node.innerHTML = catalogResultsHtml();
+    });
     return;
   }
   if (action === "receipt-paste") {

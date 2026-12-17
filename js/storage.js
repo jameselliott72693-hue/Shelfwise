@@ -20,6 +20,7 @@ export function deviceSession() {
 }
 
 const TIERS = new Set(["store", "name", "premium"]);
+export const LIST_LIMIT = 80;
 const PRIORITIES = new Set(["price", "balanced", "quality"]);
 const TIPS = new Set(["none", "flat5", "pct10"]);
 const LOYALTY_IDS = ["foodlion", "harristeeter", "lowes", "target", "lidl"];
@@ -61,10 +62,61 @@ export function defaultState() {
   };
 }
 
+function copyLines(lines) {
+  return (Array.isArray(lines) ? lines : []).map((line) => ({
+    itemId: line.itemId,
+    qty: line.qty,
+    tier: line.tier,
+  }));
+}
+
+/** Add a catalog line, or bump quantity when that item and tier are already listed. */
+export function addLine(lines, itemId, tier) {
+  const next = copyLines(lines);
+  if (!itemById[itemId] || !TIERS.has(tier)) return { lines: next, added: false, reason: "invalid" };
+  const existing = next.find((line) => line.itemId === itemId && line.tier === tier);
+  if (existing) {
+    if (existing.qty >= 99) return { lines: next, added: false, reason: "qty" };
+    existing.qty += 1;
+    return { lines: next, added: true, reason: "qty" };
+  }
+  if (next.length >= LIST_LIMIT) return { lines: next, added: false, reason: "limit" };
+  next.push({ itemId, qty: 1, tier });
+  return { lines: next, added: true, reason: "new" };
+}
+
+/** Change one line's tier. A line already at that tier absorbs the quantity. */
+export function setLineTier(lines, index, tier) {
+  const next = copyLines(lines);
+  const line = next[index];
+  if (!line || !TIERS.has(tier)) return next;
+  if (line.tier === tier) return next;
+  const other = next.findIndex((entry, i) => i !== index && entry.itemId === line.itemId && entry.tier === tier);
+  if (other === -1) {
+    line.tier = tier;
+    return next;
+  }
+  next[other] = { ...next[other], qty: Math.min(99, next[other].qty + line.qty) };
+  next.splice(index, 1);
+  return next;
+}
+
+/** Move missing name or premium lines to store brand, merging with a line already there. */
+export function useStoreBrand(lines, missing) {
+  let next = copyLines(lines);
+  for (const row of missing || []) {
+    const index = next.findIndex((line) => line.itemId === row?.itemId && line.tier === row?.tier);
+    if (index < 0 || row.tier === "store") continue;
+    next = setLineTier(next, index, "store");
+  }
+  return next;
+}
+
 function cleanLines(lines) {
   if (!Array.isArray(lines)) return null;
+  if (!lines.length) return [];
   const next = [];
-  for (const line of lines.slice(0, 80)) {
+  for (const line of lines.slice(0, LIST_LIMIT)) {
     const itemId = line?.itemId || line?.[0];
     const qty = Number(line?.qty ?? line?.[1]);
     const tier = line?.tier || line?.[2];
@@ -72,7 +124,7 @@ function cleanLines(lines) {
     const safeQty = Number.isFinite(qty) ? Math.min(99, Math.max(1, Math.round(qty))) : 1;
     next.push({ itemId, qty: safeQty, tier });
   }
-  return next;
+  return next.length ? next : null;
 }
 
 const LEGACY_GAS = 4.11;
@@ -237,7 +289,7 @@ export function sanitizeState(raw) {
     priority: PRIORITIES.has(raw.priority) ? raw.priority : base.priority,
     weeklyAds: raw.weeklyAds !== false,
     loyalty: Object.fromEntries(LOYALTY_IDS.map((id) => [id, raw.loyalty?.[id] !== false])),
-    lines: lines && lines.length ? lines : base.lines,
+    lines: lines == null ? base.lines : lines,
     overrides: cleanOverrides(raw.overrides),
     drive: {
       mode: raw.drive?.mode === "perMile" ? "perMile" : "mpg",

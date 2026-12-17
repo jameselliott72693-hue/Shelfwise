@@ -11,11 +11,21 @@ import { itemById } from "../data/items.js";
 export const SNAP_AISLES = {
   Produce: true,
   Meat: true,
+  Deli: true,
   Dairy: true,
+  Bakery: true,
   Frozen: true,
+  Breakfast: true,
   Pantry: true,
+  Canned: true,
+  Condiments: true,
+  Baking: true,
+  Snacks: true,
   Drinks: true,
+  Baby: true,
   Household: false,
+  Personal: false,
+  Pet: false,
 };
 
 export function snapEligible(entry) {
