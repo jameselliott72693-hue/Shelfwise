@@ -1,4 +1,4 @@
-import { items, itemById } from "../data/items.js";
+import { items, itemById, filterCatalog } from "../data/items.js";
 import { chainById } from "../data/stores.js";
 import { round2 } from "./pool.js";
 
@@ -68,9 +68,21 @@ function aliasesFor(entry) {
 
 const ALIASES = items.flatMap((entry) => aliasesFor(entry).map((alias) => ({ ...alias, itemId: entry.id })));
 
-export function matchItem(label) {
+function uniqueCandidates(rows) {
+  const seen = new Set();
+  const out = [];
+  for (const row of rows) {
+    if (!row || seen.has(row.itemId) || !itemById[row.itemId]) continue;
+    seen.add(row.itemId);
+    out.push({ itemId: row.itemId, tier: row.tier, name: itemById[row.itemId].name });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+function rankLabel(label) {
   const haystack = normalize(label);
-  if (!haystack) return null;
+  if (!haystack) return [];
   const scores = new Map();
   for (const alias of ALIASES) {
     if (!containsPhrase(haystack, alias.phrase)) continue;
@@ -89,19 +101,69 @@ export function matchItem(label) {
   const ranked = [];
   for (const [itemId, info] of scores) ranked.push({ itemId, ...info });
   ranked.sort((a, b) => b.score - a.score);
+  return ranked;
+}
+
+/** Clear match, or candidates when two products share the line (Campbell's, Quaker). */
+export function explainMatch(label) {
+  const ranked = rankLabel(label);
   const best = ranked[0];
-  if (!best || best.score < 4 || !itemById[best.itemId]) return null;
+  if (!best || best.score < 4 || !itemById[best.itemId]) {
+    return { itemId: "", tier: "store", candidates: [] };
+  }
   const fulls = ranked.filter((row) => row.full);
   if (fulls.length) {
     fulls.sort((a, b) => b.nameLength - a.nameLength || b.score - a.score);
     const winner = fulls[0];
     const next = fulls[1];
-    if (next && next.nameLength === winner.nameLength && winner.score < next.score + 3) return null;
-    return { itemId: winner.itemId, tier: winner.tier };
+    if (next && next.nameLength === winner.nameLength && winner.score < next.score + 3) {
+      const close = fulls.filter((row) => row.nameLength === winner.nameLength && row.score + 3 > winner.score);
+      return { itemId: "", tier: "store", candidates: uniqueCandidates(close.length ? close : fulls) };
+    }
+    return { itemId: winner.itemId, tier: winner.tier, candidates: [] };
   }
   const second = ranked[1];
-  if (second && best.score < second.score + 3) return null;
-  return { itemId: best.itemId, tier: best.tier };
+  if (second && best.score < second.score + 3) {
+    const close = ranked.filter((row) => row.score + 3 > best.score);
+    return { itemId: "", tier: "store", candidates: uniqueCandidates(close) };
+  }
+  return { itemId: best.itemId, tier: best.tier, candidates: [] };
+}
+
+export function matchItem(label) {
+  const found = explainMatch(label);
+  if (!found.itemId) return null;
+  return { itemId: found.itemId, tier: found.tier };
+}
+
+function tierForQuery(entry, query) {
+  const q = normalize(query);
+  const name = normalize(entry.brands?.name);
+  const premium = normalize(entry.brands?.premium);
+  if (name && (q === name || q.includes(name))) return "name";
+  if (premium && (q === premium || q.includes(premium))) return "premium";
+  for (const tag of entry.tags || []) {
+    const phrase = normalize(tag);
+    if (phrase && (q === phrase || q.includes(phrase))) {
+      if (name && phrase === name) return "name";
+      if (premium && phrase === premium) return "premium";
+    }
+  }
+  return "store";
+}
+
+/** Phone typeahead. Empty until two characters, and never the whole catalog. */
+export function suggestItems(query, limit = 8) {
+  const q = String(query || "").trim();
+  if (q.length < 2) return [];
+  const cap = Math.max(1, Math.min(12, Number(limit) || 8));
+  return filterCatalog({ query: q }).slice(0, cap).map((entry) => ({
+    itemId: entry.id,
+    name: entry.name,
+    aisle: entry.aisle,
+    size: entry.size,
+    tier: tierForQuery(entry, q),
+  }));
 }
 
 export function detectStore(text) {
@@ -165,14 +227,15 @@ export function parseReceiptText(text) {
     if (!trimmed || isSkipLine(trimmed)) continue;
     const priced = parsePriceLine(trimmed);
     if (!priced) continue;
-    const match = matchItem(priced.label);
+    const match = explainMatch(priced.label);
     rows.push({
       raw: trimmed,
       label: priced.label,
       price: priced.price,
-      itemId: match?.itemId || "",
-      tier: match?.tier || "store",
-      include: Boolean(match),
+      itemId: match.itemId,
+      tier: match.tier || "store",
+      include: Boolean(match.itemId),
+      candidates: match.candidates,
     });
   }
   return {

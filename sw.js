@@ -1,4 +1,4 @@
-const CACHE = "shelfwise-shell-v8";
+const CACHE = "shelfwise-shell-v9";
 
 const SHELL = [
   "./",
@@ -23,7 +23,11 @@ const SHELL = [
   "./js/units.js",
   "./js/snap.js",
   "./js/watch.js",
+  "./js/loyalty.js",
+  "./js/shop.js",
+  "./js/checklist.js",
   "./data/fees.js",
+  "./data/deals.js",
   "./data/items.js",
   "./data/more-items.js",
   "./data/prices.js",
@@ -69,9 +73,7 @@ self.addEventListener("fetch", (event) => {
 
 function keepFresh(url) {
   const path = url.pathname;
-  return path.endsWith(".html")
-    || path.endsWith("/data/prices.js")
-    || path.endsWith("/data/gas.js");
+  return path.endsWith(".html") || path.includes("/data/");
 }
 
 async function networkFirst(request, fallback) {

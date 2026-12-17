@@ -183,7 +183,9 @@ test("preset lines, weekly ads, and a December trip still price", () => {
 
 test("the service worker cache bumped so phones pick up the catalog", () => {
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-  assert.match(sw, /const CACHE = "shelfwise-shell-v8"/);
+  assert.match(sw, /const CACHE = "shelfwise-shell-v9"/);
+  assert.match(sw, /data\/deals\.js/);
+  assert.match(sw, /path\.includes\("\/data\/"\)/);
   assert.match(sw, /data\/items\.js/);
   assert.match(sw, /data\/more-items\.js/);
   assert.equal(sw.includes("shelfwise-shell-v7"), false);

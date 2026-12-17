@@ -5,14 +5,16 @@
  * this app's produce / meat / other scores. It is not a register charge.
  *
  * Balanced counts each quality point as QUALITY_RATE of that department's
- * shelf dollars. Quality first doubles that. Price only ignores it.
+ * shelf dollars. Quality-first doubles that. Cheapest ignores it.
  */
 
 import { chains, chainById } from "../data/stores.js";
 import { itemById } from "../data/items.js";
 import { prices, adFor, adCovers, adValidThrough, PRICE_AS_OF } from "../data/prices.js";
+import { dealFor } from "../data/deals.js";
 import { GAS_FALLBACK } from "../data/gas.js";
 import { pickCommunityPrice } from "./pool.js";
+import { linePay } from "./loyalty.js";
 
 export const QUALITY_RATE = 0.09;
 export const QUALITY_WEIGHT = { price: 0, balanced: 1, quality: 2 };
@@ -22,9 +24,9 @@ export const AD_FRESH_DAYS = 7;
 export const BUDGET_SWAP_LIMIT = 5;
 
 export const MODE_LABEL = {
-  price: "Price only",
+  price: "Cheapest",
   balanced: "Balanced",
-  quality: "Quality first",
+  quality: "Quality-first",
 };
 
 function round2(value) {
@@ -79,6 +81,16 @@ export function fuelCost(roundTripMiles, drive) {
   return (roundTripMiles / mpg) * gas;
 }
 
+function memberOn(chain, loyalty) {
+  return Boolean(chain?.loyalty) && loyalty?.[chain.id] !== false;
+}
+
+function cardRateFor(chain, loyalty) {
+  if (!memberOn(chain, loyalty)) return 0;
+  const rate = chain.loyalty.cardRate;
+  return rate == null ? CARD_RATE : rate;
+}
+
 export function quoteUnit(itemId, storeId, tier, options) {
   const chain = chainById[storeId];
   const override = options.overrides?.[storeId]?.[itemId]?.[tier];
@@ -108,27 +120,108 @@ export function quoteUnit(itemId, storeId, tier, options) {
 
   const regular = prices[itemId]?.[storeId]?.[tier];
   const ad = adFor(itemId, storeId, tier);
-  const cardOn = Boolean(chain?.loyalty) && options.loyalty?.[storeId] !== false;
+  const rate = cardRateFor(chain, options.loyalty);
+  const cardOn = rate > 0;
 
   let estimate = regular == null ? null : regular;
   let estimateSource = "estimate";
-  if (estimate != null && tier === "store" && chain?.loyalty && cardOn) {
-    estimate = round2(estimate * (1 - CARD_RATE));
+  if (estimate != null && tier === "store" && cardOn) {
+    estimate = round2(estimate * (1 - rate));
     estimateSource = "card";
   }
 
-  const adEligible = Boolean(options.weeklyAds && ad && (!ad.loyalty || cardOn));
+  const adEligible = Boolean(options.weeklyAds && ad && (!ad.loyalty || memberOn(chain, options.loyalty)));
   const current = adEligible && adCovers(ad, today);
   const through = ad ? adValidThrough(ad) : "";
   const expired = adEligible && !current && Boolean(through) && today > through;
 
+  let quoted = null;
   if (current && (estimate == null || ad.price <= estimate)) {
-    return { price: round2(ad.price), source: "ad", asOf: ad.asOf || PRICE_AS_OF };
+    quoted = { price: round2(ad.price), source: "ad", asOf: ad.asOf || PRICE_AS_OF };
+  } else if (estimate != null) {
+    quoted = { price: estimate, source: estimateSource, asOf: PRICE_AS_OF };
+    if (expired && ad.price != null && ad.price <= estimate) {
+      quoted.expiredAd = { price: round2(ad.price), asOf: ad.asOf || null };
+    }
   }
-  if (estimate == null) return null;
-  const quoted = { price: estimate, source: estimateSource, asOf: PRICE_AS_OF };
-  if (expired && ad.price != null && ad.price <= estimate) {
-    quoted.expiredAd = { price: round2(ad.price), asOf: ad.asOf || null };
+  if (!quoted) return null;
+  return applyDeal(quoted, itemId, storeId, tier, options, today, regular);
+}
+
+function applyDeal(quoted, itemId, storeId, tier, options, today, regular) {
+  if (options.weeklyAds === false) return quoted;
+  const deal = dealFor(itemId, storeId, tier);
+  if (!deal || !adCovers(deal, today)) return quoted;
+  const chain = chainById[storeId];
+  if (deal.loyalty && !memberOn(chain, options.loyalty)) return quoted;
+
+  if (deal.kind === "bogo") {
+    const base = Number.isFinite(Number(deal.regular)) ? Number(deal.regular) : regular;
+    if (base == null) return quoted;
+    const mode = deal.mode || chain?.loyalty?.bogo || "must-buy-2";
+    if (mode === "half-each") {
+      const half = round2(base * 0.5);
+      if (half > quoted.price + 0.001) return quoted;
+      return {
+        price: half,
+        source: "bogo",
+        asOf: deal.asOf,
+        deal: {
+          kind: "bogo",
+          mode: "half-each",
+          regular: round2(base),
+          label: deal.label || "BOGO · half off for one",
+        },
+      };
+    }
+    const each = round2(Math.min(quoted.price, base));
+    return {
+      ...quoted,
+      price: each,
+      deal: {
+        kind: "bogo",
+        mode: "must-buy-2",
+        regular: each,
+        label: deal.label || "BOGO · must buy 2",
+      },
+    };
+  }
+
+  if (deal.kind === "multi" && Number(deal.need) >= 2 && Number(deal.groupPrice) > 0) {
+    const each = Number.isFinite(Number(deal.eachPrice)) ? round2(Number(deal.eachPrice)) : quoted.price;
+    const useEach = each <= quoted.price + 0.001 ? each : quoted.price;
+    const next = {
+      ...quoted,
+      price: useEach,
+      deal: {
+        kind: "multi",
+        mode: "multi",
+        need: Number(deal.need),
+        groupPrice: round2(Number(deal.groupPrice)),
+        eachPrice: useEach,
+        regular: useEach,
+        label: deal.label || `${deal.need} for $${deal.groupPrice}`,
+      },
+    };
+    if (useEach < quoted.price - 0.001) {
+      next.source = "deal";
+      next.asOf = deal.asOf;
+    }
+    return next;
+  }
+
+  if (deal.kind === "price" && Number.isFinite(Number(deal.price)) && Number(deal.price) <= quoted.price + 0.001) {
+    return {
+      price: round2(Number(deal.price)),
+      source: "deal",
+      asOf: deal.asOf,
+      deal: {
+        kind: "price",
+        mode: "price",
+        regular: quoted.price,
+        label: deal.label || "Member price",
+      },
+    };
   }
   return quoted;
 }
@@ -172,36 +265,43 @@ function scoreChain(chain, lines, options, origin, quoted) {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     const entry = itemById[line?.itemId];
-    if (!entry) continue;
+    if (!entry || line.have) continue;
     const quote = quoted[i];
     if (!quote) {
       missing.push({ itemId: line.itemId, name: entry.name, tier: line.tier, qty: line.qty });
       continue;
     }
-    const lineShelf = round2(quote.price * line.qty);
+    const lineShelf = linePay(quote, line.qty);
+    const straight = round2(quote.price * line.qty);
     const point = chain.quality[entry.department] || 0;
     const lineQuality = round2(-point * lineShelf * QUALITY_RATE * weight);
     shelfCents += cents(lineShelf);
     qualityCents += cents(lineQuality);
     departments[entry.department].shelf = round2(departments[entry.department].shelf + lineShelf);
     departments[entry.department].quality = round2(departments[entry.department].quality + lineQuality);
-    if (quote.source === "ad") ads += 1;
+    const saved = lineShelf + 0.001 < straight;
+    let source = quote.source;
+    if (quote.deal && (quote.deal.mode === "half-each" || saved)) {
+      source = quote.deal.mode === "multi" || quote.deal.mode === "price" ? "deal" : "bogo";
+    }
+    if (source === "ad") ads += 1;
     if (quote.expiredAd) expiredAds += 1;
-    if (quote.source === "card") cards += 1;
-    if (quote.source === "yours") yours += 1;
-    if (quote.source === "receipt") receiptCount += 1;
-    if (quote.source === "community") communityCount += 1;
+    if (source === "card") cards += 1;
+    if (source === "yours") yours += 1;
+    if (source === "receipt") receiptCount += 1;
+    if (source === "community") communityCount += 1;
     priced.push({
       itemId: line.itemId,
       name: entry.name,
       qty: line.qty,
       tier: line.tier,
       department: entry.department,
-      unit: quote.price,
-      source: quote.source,
+      unit: line.qty ? round2(lineShelf / line.qty) : quote.price,
+      source,
       asOf: quote.asOf || null,
       expiredAd: quote.expiredAd || null,
       n: quote.n || 0,
+      dealLabel: quote.deal?.label || "",
       lineShelf,
       lineQuality,
     });
@@ -236,7 +336,7 @@ function scoreChain(chain, lines, options, origin, quoted) {
 }
 
 function assignCost(quote, qty, chain, department, weight) {
-  const shelf = round2(quote.price * qty);
+  const shelf = linePay(quote, qty);
   const point = chain.quality[department] || 0;
   const quality = round2(-point * shelf * QUALITY_RATE * weight);
   return { shelf, quality, score: shelf + quality };
@@ -258,7 +358,7 @@ function scorePair(left, right, lines, options, tripsById, table) {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     const entry = itemById[line?.itemId];
-    if (!entry) continue;
+    if (!entry || line.have) continue;
     const leftQuote = leftQuotes[i];
     const rightQuote = rightQuotes[i];
     if (!leftQuote && !rightQuote) return null;
@@ -390,13 +490,13 @@ export function budgetPlan(result, lines, quoteOptions, cap, limit = BUDGET_SWAP
 
   const swaps = [];
   for (const line of lines || []) {
-    if (!line || line.tier === "store") continue;
+    if (!line || line.have || line.tier === "store") continue;
     const entry = itemById[line.itemId];
     if (!entry) continue;
     const current = quoteUnit(line.itemId, winner.id, line.tier, quoteOptions);
     const storeBrand = quoteUnit(line.itemId, winner.id, "store", quoteOptions);
     if (!current || !storeBrand) continue;
-    const savings = round2(current.price * line.qty - storeBrand.price * line.qty);
+    const savings = round2(linePay(current, line.qty) - linePay(storeBrand, line.qty));
     if (savings <= 0.009) continue;
     swaps.push({
       kind: "brand",

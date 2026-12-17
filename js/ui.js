@@ -6,7 +6,7 @@ export const PANELS = [
   { id: "rank", label: "Rank", title: "Store ranking" },
   { id: "list", label: "List", title: "My list" },
   { id: "stores", label: "Stores", title: "Stores and prices" },
-  { id: "trip", label: "Trip", title: "Gas and delivery" },
+  { id: "trip", label: "Trip", title: "In-store shopping" },
   { id: "scan", label: "Scan", title: "Receipts" },
   { id: "more", label: "More", title: "Settings" },
 ];

@@ -136,7 +136,7 @@ export const chains = [
   {
     id: "foodlion",
     name: "Food Lion",
-    loyalty: { id: "mvp", name: "Food Lion MVP" },
+    loyalty: { id: "mvp", name: "Food Lion MVP", bogo: "must-buy-2" },
     quality: { produce: 0, meat: 0, other: 0 },
     qualityNote: "The baseline neighborhood grocer in this model: typical produce, meat, and grocery.",
     locations: [
@@ -188,7 +188,7 @@ export const chains = [
   {
     id: "harristeeter",
     name: "Harris Teeter",
-    loyalty: { id: "vic", name: "Harris Teeter VIC" },
+    loyalty: { id: "evic", name: "Harris Teeter e-VIC", bogo: "must-buy-2" },
     quality: { produce: 2, meat: 2, other: 1 },
     qualityNote: "Produce and meat sit at the top of this model, with a smaller lift on the rest of the shelf.",
     locations: [
@@ -236,7 +236,7 @@ export const chains = [
   {
     id: "lowes",
     name: "Lowes Foods",
-    loyalty: { id: "rewards", name: "Lowes Foods Rewards" },
+    loyalty: { id: "fresh-rewards", name: "Lowes Foods Fresh Rewards" },
     quality: { produce: 1, meat: 1, other: 1 },
     qualityNote: "A step above the baseline on produce, meat, and grocery in this model. The chain is based in Winston-Salem.",
     locations: [
@@ -328,7 +328,7 @@ export const chains = [
   {
     id: "publix",
     name: "Publix",
-    loyalty: null,
+    loyalty: { id: "publix-bogo", name: "NC Publix BOGO", cardRate: 0, bogo: "half-each" },
     quality: { produce: 2, meat: 1, other: 1 },
     qualityNote: "Produce leads this model, with a smaller lift on meat and the rest of the store.",
     locations: [
