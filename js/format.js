@@ -13,6 +13,8 @@ const SOURCE_NAME = {
   ad: "Weekly ad",
   estimate: "Estimate",
   card: "Card −5%",
+  deal: "Member price",
+  bogo: "BOGO",
 };
 
 export function money(value, digits = 2) {
@@ -38,6 +40,8 @@ export function esc(value) {
 export function sourceLabel(source) {
   if (source === "ad") return "Ad estimate";
   if (source === "card") return "Card −5%";
+  if (source === "deal") return "Member price";
+  if (source === "bogo") return "BOGO";
   if (source === "yours") return "Your price";
   if (source === "receipt") return "Your receipt";
   if (source === "community") return "Community";

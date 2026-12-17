@@ -2,6 +2,7 @@ import { itemById, presetById, cloneLines } from "../data/items.js";
 import { townById } from "../data/towns.js";
 
 export const STORAGE_KEY = "shelfwise.v1";
+export const SCHEMA_VERSION = 2;
 const SESSION_KEY = "shelfwise.session";
 
 /** Random per-phone id so the community pool can ignore a double tap without merging two shoppers. */
@@ -23,7 +24,7 @@ const TIERS = new Set(["store", "name", "premium"]);
 export const LIST_LIMIT = 80;
 const PRIORITIES = new Set(["price", "balanced", "quality"]);
 const TIPS = new Set(["none", "flat5", "pct10"]);
-const LOYALTY_IDS = ["foodlion", "harristeeter", "lowes", "target", "lidl"];
+const LOYALTY_IDS = ["foodlion", "harristeeter", "lowes", "target", "lidl", "publix"];
 const MEMBER_IDS = ["walmartPlus", "instacartPlus", "dashPass", "uberOne", "shipt", "lowesToGo"];
 
 export function defaultState() {
@@ -32,7 +33,9 @@ export function defaultState() {
     geo: null,
     priority: "balanced",
     weeklyAds: true,
-    loyalty: { foodlion: true, harristeeter: true, lowes: true, target: true, lidl: true },
+    loyalty: { foodlion: true, harristeeter: true, lowes: true, target: true, lidl: true, publix: true },
+    cart: [],
+    shopStoreId: null,
     lines: cloneLines(presetById.family.lines),
     overrides: {},
     drive: { mode: "mpg", mpg: 26, gasPrice: 3.609, roadFactor: 1.3, perMile: 0.139, pumpPrice: null },
@@ -67,6 +70,7 @@ function copyLines(lines) {
     itemId: line.itemId,
     qty: line.qty,
     tier: line.tier,
+    ...(line.have ? { have: true } : {}),
   }));
 }
 
@@ -122,7 +126,8 @@ function cleanLines(lines) {
     const tier = line?.tier || line?.[2];
     if (!itemById[itemId] || !TIERS.has(tier)) continue;
     const safeQty = Number.isFinite(qty) ? Math.min(99, Math.max(1, Math.round(qty))) : 1;
-    next.push({ itemId, qty: safeQty, tier });
+    const have = line?.have === true || line?.[3] === 1 || line?.[3] === true;
+    next.push({ itemId, qty: safeQty, tier, ...(have ? { have: true } : {}) });
   }
   return next.length ? next : null;
 }
@@ -211,7 +216,7 @@ function cleanLiveGas(raw) {
   };
 }
 
-const WATCH_SOURCES = new Set(["yours", "receipt", "community", "ad", "estimate", "card", ""]);
+const WATCH_SOURCES = new Set(["yours", "receipt", "community", "ad", "estimate", "card", "deal", "bogo", ""]);
 
 function isoOrEmpty(value) {
   const text = String(value || "");
@@ -311,7 +316,58 @@ export function sanitizeState(raw) {
     editorStoreId: typeof raw.editorStoreId === "string" ? raw.editorStoreId : null,
     editorAll: Boolean(raw.editorAll),
     watch: cleanWatch(raw.watch),
+    cart: cleanCart(raw.cart),
+    shopStoreId: typeof raw.shopStoreId === "string" ? raw.shopStoreId : null,
   };
+}
+
+function cleanCart(raw) {
+  if (!Array.isArray(raw)) return [];
+  const keys = [];
+  const seen = new Set();
+  for (const value of raw.slice(0, LIST_LIMIT)) {
+    const [itemId, tier] = String(value || "").split(":");
+    const key = `${itemId}:${tier}`;
+    if (!itemById[itemId] || !TIERS.has(tier) || seen.has(key)) continue;
+    seen.add(key);
+    keys.push(key);
+  }
+  return keys;
+}
+
+export function exportBackup(state) {
+  const clean = sanitizeState(state);
+  return {
+    schema: SCHEMA_VERSION,
+    app: "shelfwise",
+    watch: clean.watch,
+    receipts: clean.receipts,
+    overrides: clean.overrides,
+    preferences: {
+      townId: clean.townId,
+      priority: clean.priority,
+      weeklyAds: clean.weeklyAds,
+      loyalty: clean.loyalty,
+      budgetOn: clean.budgetOn,
+      budgetCap: clean.budgetCap,
+      drive: clean.drive,
+      tip: clean.tip,
+      memberships: clean.memberships,
+      lines: clean.lines,
+    },
+  };
+}
+
+export function importBackup(raw) {
+  if (!raw || raw.app !== "shelfwise") return null;
+  if (raw.schema !== 1 && raw.schema !== SCHEMA_VERSION) return null;
+  const prefs = raw.preferences && typeof raw.preferences === "object" ? raw.preferences : {};
+  return sanitizeState({
+    ...prefs,
+    watch: raw.watch,
+    receipts: raw.receipts,
+    overrides: raw.overrides,
+  });
 }
 
 function cleanBudget(value) {
@@ -357,13 +413,16 @@ export function saveState(state) {
     editorStoreId: state.editorStoreId,
     editorAll: state.editorAll,
     watch: cleanWatch(state.watch),
+    cart: cleanCart(state.cart),
+    shopStoreId: typeof state.shopStoreId === "string" ? state.shopStoreId : null,
+    schema: SCHEMA_VERSION,
   };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
 }
 
 export function encodeShare(state) {
   const payload = {
-    v: 1,
+    v: 2,
     town: state.townId,
     geo: state.geo ? { lat: Math.round(state.geo.lat * 1000) / 1000, lng: Math.round(state.geo.lng * 1000) / 1000 } : null,
     priority: state.priority,
@@ -373,7 +432,9 @@ export function encodeShare(state) {
     tip: state.tip,
     members: state.memberships,
     budget: state.budgetOn ? Math.round(Number(state.budgetCap) * 100) / 100 : 0,
-    lines: state.lines.map((line) => [line.itemId, line.qty, line.tier]),
+    lines: state.lines.map((line) => (
+      line.have ? [line.itemId, line.qty, line.tier, 1] : [line.itemId, line.qty, line.tier]
+    )),
   };
   const bytes = new TextEncoder().encode(JSON.stringify(payload));
   let binary = "";
@@ -390,7 +451,7 @@ export function decodeShare(hash) {
     const binary = atob(padded);
     const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
     const data = JSON.parse(new TextDecoder().decode(bytes));
-    if (data?.v !== 1) return null;
+    if (data?.v !== 1 && data?.v !== 2) return null;
     return sanitizeState({
       townId: data.town,
       geo: data.geo,
