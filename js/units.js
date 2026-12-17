@@ -20,6 +20,9 @@ const VOLUME_UNITS = [
   ["pt", 16],
   ["cup", 8],
   ["cups", 8],
+  ["milliliter", 0.033814],
+  ["milliliters", 0.033814],
+  ["ml", 0.033814],
 ];
 
 const WEIGHT_UNITS = [
@@ -44,6 +47,9 @@ const COUNT_UNITS = [
   ["pizza", 1, "pizza"],
   ["bags", 1, "bag"],
   ["bag", 1, "bag"],
+  ["bunches", 1, "bunch"],
+  ["bunch", 1, "bunch"],
+  ["each", 1, "ea"],
   ["ct", 1, "ct"],
 ];
 

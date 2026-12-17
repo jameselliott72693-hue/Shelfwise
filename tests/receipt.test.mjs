@@ -39,6 +39,17 @@ test("receipt text finds the store, the date, and shelf lines", () => {
   assert.equal(parsed.rows.some((row) => /total/i.test(row.label)), false);
 });
 
+test("shared grocery words still match the staple, not a later lookalike", () => {
+  assert.equal(parseReceiptText("STORE BREAD 1.99").rows[0].itemId, "bread");
+  assert.equal(parseReceiptText("GARLIC BREAD 3.49").rows[0].itemId, "garlicbread");
+  assert.equal(parseReceiptText("GARLIC POWDER 2.49").rows[0].itemId, "garlicpowder");
+  assert.equal(parseReceiptText("GARLIC 0.79").rows[0].itemId, "garlic");
+  assert.equal(parseReceiptText("CHICKEN BROTH 2.19").rows[0].itemId, "broth");
+  assert.equal(parseReceiptText("BONELESS CHICKEN BREAST 10.47").rows[0].itemId, "chicken");
+  assert.equal(parseReceiptText("MILK WHOLE GAL 3.49").rows[0].itemId, "milk");
+  assert.equal(parseReceiptText("2% MILK 3.49").rows[0].itemId, "milk2");
+});
+
 test("a name-brand nickname maps to the right tier and unmatched lines stay out", () => {
   const parsed = parseReceiptText("Harris Teeter\nNov 2, 2026\nCOKE 12PK  8.49\nMYSTERY SNACK  1.25\n");
   assert.equal(parsed.storeId, "harristeeter");

@@ -85,10 +85,15 @@ test("every bundled size parses, and fluid labels stay explicit", () => {
 
 test("SNAP follows the aisle, with a per-item override", () => {
   assert.equal(SNAP_AISLES.Household, false);
+  assert.equal(SNAP_AISLES.Personal, false);
+  assert.equal(SNAP_AISLES.Pet, false);
   assert.equal(SNAP_AISLES.Produce, true);
+  assert.equal(SNAP_AISLES.Baby, true);
+  assert.equal(SNAP_AISLES.Deli, true);
   for (const entry of items) {
-    assert.equal(entry.snap, undefined, entry.id);
-    assert.equal(snapEligible(entry), entry.aisle !== "Household", entry.id);
+    const byAisle = SNAP_AISLES[entry.aisle] === true;
+    const expected = typeof entry.snap === "boolean" ? entry.snap : byAisle;
+    assert.equal(snapEligible(entry), expected, entry.id);
   }
   assert.equal(snapEligible(itemById.milk), true);
   assert.equal(snapEligible(itemById.coke), true);
@@ -97,9 +102,17 @@ test("SNAP follows the aisle, with a per-item override", () => {
   assert.equal(snapEligible(itemById.towels), false);
   assert.equal(snapEligible(itemById.dish), false);
   assert.equal(snapEligible(itemById.foil), false);
+  assert.equal(snapEligible(itemById.diapers), false);
+  assert.equal(snapEligible(itemById.wipes), false);
+  assert.equal(snapEligible(itemById.formula), true);
+  assert.equal(snapEligible(itemById.rotisserie), false);
+  assert.equal(snapEligible(itemById.beer), false);
+  assert.equal(snapEligible(itemById.wine), false);
+  assert.equal(snapEligible(itemById.shampoo), false);
+  assert.equal(snapEligible(itemById.dogfood), false);
   assert.equal(snapEligible({ aisle: "Produce", snap: false }), false);
   assert.equal(snapEligible({ aisle: "Household", snap: true }), true);
-  assert.equal(snapEligible({ aisle: "Deli" }), false);
+  assert.equal(snapEligible({ aisle: "Florist" }), false);
   assert.equal(snapEligible(null), false);
 });
 

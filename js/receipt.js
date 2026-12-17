@@ -40,20 +40,29 @@ function tierForPhrase(entry, phrase) {
   return "store";
 }
 
+const claimedTokens = new Set();
+
 function aliasesFor(entry) {
   const found = [];
-  const add = (text, weight) => {
+  const add = (text, weight, full = false) => {
     const phrase = normalize(text);
     if (phrase.length < 3) return;
-    found.push({ phrase, weight, tier: tierForPhrase(entry, phrase) });
+    found.push({ phrase, weight, tier: tierForPhrase(entry, phrase), full });
   };
-  add(entry.name, 4);
+  add(entry.name, 4, true);
   add(entry.brands?.name, 8);
   add(entry.brands?.premium, 8);
   for (const tag of entry.tags || []) add(tag, 8);
   for (const brand of Object.values(entry.storeBrands || {})) add(brand, 8);
   const tokens = normalize(entry.name).split(" ").filter((token) => token.length >= 4 && !STOP.has(token));
-  for (const token of tokens) found.push({ phrase: token, weight: 4, tier: "store" });
+  // The first staple to use a noun keeps the short alias. Later items still
+  // match their full name, so "store bread" stays sandwich bread and
+  // "garlic bread" can be its own row.
+  for (const token of tokens) {
+    if (claimedTokens.has(token)) continue;
+    claimedTokens.add(token);
+    found.push({ phrase: token, weight: 4, tier: "store" });
+  }
   return found;
 }
 
@@ -65,26 +74,33 @@ export function matchItem(label) {
   const scores = new Map();
   for (const alias of ALIASES) {
     if (!containsPhrase(haystack, alias.phrase)) continue;
-    const current = scores.get(alias.itemId) || { score: 0, tier: "store", tierWeight: 0 };
+    const current = scores.get(alias.itemId) || { score: 0, tier: "store", tierWeight: 0, full: false, nameLength: 0 };
     current.score += alias.weight + Math.min(alias.phrase.length, 20) / 10;
+    if (alias.full) {
+      current.full = true;
+      if (alias.phrase.length > current.nameLength) current.nameLength = alias.phrase.length;
+    }
     if (alias.weight > current.tierWeight && alias.tier !== "store") {
       current.tier = alias.tier;
       current.tierWeight = alias.weight;
     }
     scores.set(alias.itemId, current);
   }
-  let best = null;
-  let second = 0;
-  for (const [itemId, info] of scores) {
-    if (!best || info.score > best.score) {
-      second = best?.score || 0;
-      best = { itemId, ...info };
-    } else if (info.score > second) {
-      second = info.score;
-    }
+  const ranked = [];
+  for (const [itemId, info] of scores) ranked.push({ itemId, ...info });
+  ranked.sort((a, b) => b.score - a.score);
+  const best = ranked[0];
+  if (!best || best.score < 4 || !itemById[best.itemId]) return null;
+  const fulls = ranked.filter((row) => row.full);
+  if (fulls.length) {
+    fulls.sort((a, b) => b.nameLength - a.nameLength || b.score - a.score);
+    const winner = fulls[0];
+    const next = fulls[1];
+    if (next && next.nameLength === winner.nameLength && winner.score < next.score + 3) return null;
+    return { itemId: winner.itemId, tier: winner.tier };
   }
-  if (!best || best.score < 4 || best.score < second + 3) return null;
-  if (!itemById[best.itemId]) return null;
+  const second = ranked[1];
+  if (second && best.score < second.score + 3) return null;
   return { itemId: best.itemId, tier: best.tier };
 }
 

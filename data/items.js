@@ -5,6 +5,8 @@
  * SNAP follows the aisle unless an item sets snap to true or false.
  */
 
+import { moreItemSpecs } from "./more-items.js";
+
 export const FULL = ["walmart", "foodlion", "target", "lowes", "harristeeter", "publix"];
 export const ALL = ["aldi", "lidl", "walmart", "foodlion", "target", "lowes", "harristeeter", "publix"];
 
@@ -20,6 +22,30 @@ export const STORE_BRAND = {
 };
 
 const DEPT = { Produce: "produce", Meat: "meat" };
+
+function fromSpec(spec) {
+  const [id, name, size, aisle, base, extra = {}] = spec;
+  const row = {
+    id,
+    name,
+    size,
+    aisle,
+    base,
+    brands: {
+      store: name,
+      name: extra.brand || "",
+      premium: extra.premium || "",
+    },
+    tags: extra.tags || (extra.brand ? [extra.brand] : []),
+  };
+  if (extra.n != null) row.nameBase = extra.n;
+  if (extra.p != null) row.premiumBase = extra.p;
+  if (extra.all) row.nameAt = ALL;
+  if (extra.org) row.premiumAt = ALL;
+  if (extra.snap === false) row.snap = false;
+  if (extra.dept) row.department = extra.dept;
+  return item(row);
+}
 
 function item(row) {
   const aisle = row.aisle || "Pantry";
@@ -87,22 +113,95 @@ export const items = [
   item({ id: "dish", name: "Dish soap", size: "24 fl oz", aisle: "Household", base: 2.49, nameBase: 3.49, brands: { store: "Store dish soap", name: "Dawn", premium: "" }, tags: ["Dawn"], storeBrands: { target: "Up & Up" } }),
   item({ id: "trash", name: "Trash bags", size: "40 bags", aisle: "Household", base: 6.49, nameBase: 8.49, brands: { store: "Store trash bags", name: "Glad", premium: "" }, tags: ["Glad"], storeBrands: { target: "Up & Up" } }),
   item({ id: "foil", name: "Aluminum foil", size: "75 sq ft", aisle: "Household", base: 3.79, nameBase: 4.99, brands: { store: "Store foil", name: "Reynolds", premium: "" }, tags: ["Reynolds"], storeBrands: { target: "Up & Up" } }),
+  ...moreItemSpecs.map(fromSpec),
 ];
 
 export const itemById = Object.fromEntries(items.map((entry) => [entry.id, entry]));
 
-export const aisles = ["Produce", "Meat", "Dairy", "Frozen", "Pantry", "Drinks", "Household"];
+export const aisles = [
+  "Produce", "Meat", "Deli", "Dairy", "Bakery", "Frozen", "Breakfast",
+  "Pantry", "Canned", "Condiments", "Baking", "Snacks", "Drinks",
+  "Baby", "Household", "Personal", "Pet",
+];
+
+/** Short aisle ids stay free of spaces so disclosure keys remain valid. */
+export const AISLE_LABEL = {
+  Deli: "Deli",
+  Bakery: "Bakery",
+  Breakfast: "Breakfast",
+  Canned: "Canned & jarred",
+  Condiments: "Condiments & sauces",
+  Baking: "Baking & spices",
+  Snacks: "Snacks",
+  Baby: "Baby & kids",
+  Personal: "Personal care",
+  Pet: "Pet",
+};
+
+export function aisleLabel(aisle) {
+  return AISLE_LABEL[aisle] || aisle || "Other";
+}
 
 const FEATURED_BRANDS = ["Cheerios", "Duke's", "Tide", "Coca-Cola"];
 
 export function brandOptions() {
   const set = new Set(FEATURED_BRANDS);
+  let organic = false;
   for (const entry of items) {
-    for (const tag of entry.tags) set.add(tag);
+    if (entry.brands?.name) set.add(entry.brands.name);
+    const premium = entry.brands?.premium || "";
+    if (premium && !/^organic\b/i.test(premium)) set.add(premium);
+    if (!organic && (entry.tags || []).some((tag) => tag.toLowerCase() === "organic")) organic = true;
   }
+  if (organic) set.add("Organic");
   const rest = [...set].filter((name) => !FEATURED_BRANDS.includes(name));
   rest.sort((a, b) => a.localeCompare(b));
   return [...FEATURED_BRANDS, ...rest];
+}
+
+const catalogIndex = items.map((entry) => {
+  const brands = [
+    entry.brands?.name,
+    entry.brands?.premium,
+    ...(entry.tags || []),
+    ...Object.values(entry.storeBrands || {}),
+  ];
+  return {
+    entry,
+    aisle: entry.aisle,
+    blob: [entry.name, entry.size, entry.premiumSize, entry.aisle, aisleLabel(entry.aisle), entry.id, ...brands]
+      .join(" ")
+      .toLowerCase(),
+    brandHay: brands.join(" ").toLowerCase(),
+  };
+});
+
+/**
+ * Catalog search. An empty query, aisle, and brand matches nothing so the
+ * screen can offer aisle buttons instead of the whole list.
+ */
+export function filterCatalog({ query = "", aisle = "", brand = "" } = {}) {
+  const q = String(query || "").trim().toLowerCase();
+  const b = String(brand || "").trim().toLowerCase();
+  const wantAisle = aisle || "";
+  if (!q && !wantAisle && !b) return [];
+  const matches = [];
+  for (const row of catalogIndex) {
+    if (wantAisle && row.aisle !== wantAisle) continue;
+    if (b && !row.brandHay.includes(b)) continue;
+    if (q && !row.blob.includes(q)) continue;
+    matches.push(row.entry);
+  }
+  return matches;
+}
+
+export function aisleCounts() {
+  const counts = Object.fromEntries(aisles.map((aisle) => [aisle, 0]));
+  for (const entry of items) {
+    if (counts[entry.aisle] == null) counts[entry.aisle] = 0;
+    counts[entry.aisle] += 1;
+  }
+  return counts;
 }
 
 export function brandLabel(entry, storeId, tier) {

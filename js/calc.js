@@ -141,7 +141,18 @@ function emptyDepartments() {
   };
 }
 
-function scoreChain(chain, lines, options, origin) {
+function quoteTable(lines, options) {
+  const table = {};
+  for (const chain of chains) {
+    table[chain.id] = lines.map((line) => {
+      if (!line || !itemById[line.itemId]) return undefined;
+      return quoteUnit(line.itemId, chain.id, line.tier, options);
+    });
+  }
+  return table;
+}
+
+function scoreChain(chain, lines, options, origin, quoted) {
   const weight = QUALITY_WEIGHT[options.priority] ?? 1;
   const nearest = nearestLocation(chain, origin);
   const distance = tripDistance(nearest.straight, options.drive.roadFactor);
@@ -158,10 +169,11 @@ function scoreChain(chain, lines, options, origin) {
   let receiptCount = 0;
   let communityCount = 0;
 
-  for (const line of lines) {
-    const entry = itemById[line.itemId];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const entry = itemById[line?.itemId];
     if (!entry) continue;
-    const quote = quoteUnit(line.itemId, chain.id, line.tier, options);
+    const quote = quoted[i];
     if (!quote) {
       missing.push({ itemId: line.itemId, name: entry.name, tier: line.tier, qty: line.qty });
       continue;
@@ -230,10 +242,12 @@ function assignCost(quote, qty, chain, department, weight) {
   return { shelf, quality, score: shelf + quality };
 }
 
-function scorePair(left, right, lines, options, tripsById) {
+function scorePair(left, right, lines, options, tripsById, table) {
   const weight = QUALITY_WEIGHT[options.priority] ?? 1;
   const leftTrip = tripsById[left.id];
   const rightTrip = tripsById[right.id];
+  const leftQuotes = table[left.id];
+  const rightQuotes = table[right.id];
   const groups = {
     [left.id]: [],
     [right.id]: [],
@@ -241,11 +255,12 @@ function scorePair(left, right, lines, options, tripsById) {
   let shelfCents = 0;
   let qualityCents = 0;
 
-  for (const line of lines) {
-    const entry = itemById[line.itemId];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const entry = itemById[line?.itemId];
     if (!entry) continue;
-    const leftQuote = quoteUnit(line.itemId, left.id, line.tier, options);
-    const rightQuote = quoteUnit(line.itemId, right.id, line.tier, options);
+    const leftQuote = leftQuotes[i];
+    const rightQuote = rightQuotes[i];
     if (!leftQuote && !rightQuote) return null;
 
     let pick = left;
@@ -292,11 +307,11 @@ function scorePair(left, right, lines, options, tripsById) {
   };
 }
 
-function bestSplit(lines, options, tripsById) {
+function bestSplit(lines, options, tripsById, table) {
   let best = null;
   for (let i = 0; i < chains.length; i += 1) {
     for (let j = i + 1; j < chains.length; j += 1) {
-      const pair = scorePair(chains[i], chains[j], lines, options, tripsById);
+      const pair = scorePair(chains[i], chains[j], lines, options, tripsById, table);
       if (!pair) continue;
       if (!best || pair.allIn < best.allIn) best = pair;
     }
@@ -311,7 +326,8 @@ export function scoreTrip(options) {
     return { stores: [], winner: null, runnerUp: null, priciest: null, split: null };
   }
 
-  const stores = chains.map((chain) => scoreChain(chain, lines, options, origin));
+  const table = quoteTable(lines, options);
+  const stores = chains.map((chain) => scoreChain(chain, lines, options, origin, table[chain.id]));
   const tripsById = Object.fromEntries(stores.map((store) => [store.id, {
     nearest: store.nearest,
     distance: store.distance,
@@ -327,7 +343,7 @@ export function scoreTrip(options) {
   const winner = complete[0] || null;
   const runnerUp = complete[1] || null;
   const priciest = complete.length ? complete[complete.length - 1] : null;
-  const pair = lines.length ? bestSplit(lines, options, tripsById) : null;
+  const pair = lines.length ? bestSplit(lines, options, tripsById, table) : null;
 
   let split = null;
   if (pair && winner) {

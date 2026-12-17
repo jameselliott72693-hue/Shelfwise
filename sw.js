@@ -1,4 +1,4 @@
-const CACHE = "shelfwise-shell-v7";
+const CACHE = "shelfwise-shell-v8";
 
 const SHELL = [
   "./",
@@ -25,6 +25,7 @@ const SHELL = [
   "./js/watch.js",
   "./data/fees.js",
   "./data/items.js",
+  "./data/more-items.js",
   "./data/prices.js",
   "./data/stores.js",
   "./data/towns.js",
