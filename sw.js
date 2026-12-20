@@ -1,4 +1,4 @@
-const CACHE = "shelfwise-shell-v9";
+const CACHE = "shelfwise-shell-v10";
 
 const SHELL = [
   "./",

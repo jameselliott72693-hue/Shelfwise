@@ -714,6 +714,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .delta-chip.is-good { background: rgba(255, 247, 242, 0.28); }
 .winner .winner-share { background: #fff7f2; color: var(--terra-deep); }
 .winner .save-row { align-items: center; }
+.empty-state p { margin: 0.45rem 0 0.85rem; }
+.empty-state .button { margin-top: 0.15rem; }
 .bundle-row { margin: 0.35rem 0 0.7rem; }
 .serving {
   margin: 0.2rem 0 0.7rem;
