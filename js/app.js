@@ -314,7 +314,7 @@ function emptyListPrompt(title, body) {
 
 function rankPanel(origin, result) {
   return `
-    ${result.stores.length ? rankList(result) : emptyListPrompt("Stores", "Nothing to rank yet. Add items from the catalog or load a preset, and Shelfwise will compare the eight chains.")}
+    ${result.stores.length ? rankList(result) : emptyListPrompt("Ranking", "Nothing to rank yet. Add items from the catalog or load a preset, and Shelfwise will compare the eight chains.")}
     ${splitCard(result)}
     ${budgetCard(origin, result)}
     ${installCard()}
@@ -1008,7 +1008,7 @@ function listCard(result, watched, drops) {
             `;
           }).join("")}
         </ul>
-      `) : `<p>${state.lines.length ? "No SNAP-eligible items on this list." : "Add items from the catalog below, or load Family week, Family Usuals, Craft Sandwich Night for 5, Pantry &amp; Baby Restock, or another preset."}</p>`}
+      `) : `<p>${state.lines.length ? "No SNAP-eligible items on this list." : "The catalog is open below. Search or pick an aisle, then tap Add."}</p>`}
       <details class="fold" data-remember="catalog" ${catalogOpenAttr()}>
         <summary>Add an item</summary>
         ${catalogBlock()}
