@@ -149,8 +149,7 @@ test("adding lines stops at the saved list cap and tier changes do not duplicate
   const cleared = sanitizeState({ lines: [] });
   assert.deepEqual(cleared.lines, []);
   const corrupt = sanitizeState({ lines: [{ itemId: "nope", qty: 1, tier: "store" }] });
-  assert.ok(corrupt.lines.length > 0);
-  assert.equal(corrupt.lines[0].itemId, "milk");
+  assert.deepEqual(corrupt.lines, []);
 });
 
 test("preset lines, weekly ads, and a December trip still price", () => {
@@ -181,12 +180,12 @@ test("preset lines, weekly ads, and a December trip still price", () => {
   }
 });
 
-test("the service worker cache bumped so phones pick up the catalog", () => {
+test("the service worker cache bumped so phones pick up the blank list", () => {
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-  assert.match(sw, /const CACHE = "shelfwise-shell-v9"/);
+  assert.match(sw, /const CACHE = "shelfwise-shell-v10"/);
   assert.match(sw, /data\/deals\.js/);
   assert.match(sw, /path\.includes\("\/data\/"\)/);
   assert.match(sw, /data\/items\.js/);
   assert.match(sw, /data\/more-items\.js/);
-  assert.equal(sw.includes("shelfwise-shell-v7"), false);
+  assert.equal(sw.includes("shelfwise-shell-v9"), false);
 });

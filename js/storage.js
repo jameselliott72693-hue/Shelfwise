@@ -1,4 +1,4 @@
-import { itemById, presetById, cloneLines } from "../data/items.js";
+import { itemById } from "../data/items.js";
 import { townById } from "../data/towns.js";
 
 export const STORAGE_KEY = "shelfwise.v1";
@@ -36,7 +36,7 @@ export function defaultState() {
     loyalty: { foodlion: true, harristeeter: true, lowes: true, target: true, lidl: true, publix: true },
     cart: [],
     shopStoreId: null,
-    lines: cloneLines(presetById.family.lines),
+    lines: [],
     overrides: {},
     drive: { mode: "mpg", mpg: 26, gasPrice: 3.609, roadFactor: 1.3, perMile: 0.139, pumpPrice: null },
     receipts: {},

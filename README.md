@@ -46,7 +46,7 @@ The site is a progressive web app. `manifest.json` and `sw.js` are at the reposi
 
 - **Android Chrome:** the install card can call the browser install prompt. You can also use the browser menu and choose Install app or Add to Home screen.
 - **iPhone Safari:** tap Share, then Add to Home Screen. iOS does not offer a one-tap install prompt to the page.
-- After that, Shelfwise opens full screen and the service worker serves the shell and bundled data when the phone is offline. Icons, CSS, and JavaScript load from the cache and refresh in the background. HTML and every file under `data/` are checked on the network first, so a price edit reaches the phone on the next load. The cache name is `shelfwise-shell-v9`. The last list, pump price, receipt prices, and last community or EIA response stay in `localStorage`.
+- After that, Shelfwise opens full screen and the service worker serves the shell and bundled data when the phone is offline. Icons, CSS, and JavaScript load from the cache and refresh in the background. HTML and every file under `data/` are checked on the network first, so a price edit reaches the phone on the next load. The cache name is `shelfwise-shell-v10`. The last list, pump price, receipt prices, and last community or EIA response stay in `localStorage`.
 - If a page is still running the previous copy when a new service worker takes over, Shelfwise shows **An update is ready** and a Reload button. Relative paths keep that working under `/Shelfwise/`.
 
 ## GitHub Pages
@@ -123,7 +123,7 @@ Lowes Foods is based in Winston-Salem. The location list in `data/stores.js` is 
 
 ## What you can do
 
-- The app opens on a sample family week for Summerfield. The winner stays at the top. Town and ranking are dropdowns beside it.
+- The app opens on a blank list for Summerfield. Add items from the catalog or load a preset such as Family week. The winner stays at the top once the list has items. Town and ranking are dropdowns beside it.
 - All-in total = shelf + drive + quality. The winner card has **Cheapest**, **Balanced**, and **Quality-first**. The same choice is in the ranking menu.
 - A winner card shows three chips — Shelf, Drive, and Quality — against the runner-up, plus **Share**.
 - The rank starts with the top three stores. **Show all** opens the rest. Tap a store to price the whole list there.
@@ -210,7 +210,7 @@ A receipt photo is decoded on the phone and then discarded with the review. It i
 npm test
 ```
 
-`tests/calc.test.mjs` covers the original rank, drive, and fee math. `tests/merge.test.mjs` covers price order, medians, gas choice, and the reviewed fees. `tests/input.test.mjs` covers unfinished decimals and Instacart link checks. `tests/receipt.test.mjs` covers receipt parsing. `tests/sprint.test.mjs` covers loyalty and BOGO math, the share-link round trip, already-have, in-store cart totals, and receipt disambiguation. `tests/worker.test.mjs` covers the worker's validation, rate limit, consent, CORS, EIA parsing, and Instacart call shape with a fake network.
+`tests/calc.test.mjs` covers the original rank, drive, and fee math. `tests/merge.test.mjs` covers price order, medians, gas choice, and the reviewed fees. `tests/input.test.mjs` covers unfinished decimals and Instacart link checks. `tests/receipt.test.mjs` covers receipt parsing. `tests/sprint.test.mjs` covers loyalty and BOGO math, the share-link round trip, already-have, in-store cart totals, and receipt disambiguation. `tests/storage.test.mjs` covers a blank first-load list, preset loads, shared URL lists, and saved-list persistence. `tests/worker.test.mjs` covers the worker's validation, rate limit, consent, CORS, EIA parsing, and Instacart call shape with a fake network.
 
 ## Files
 

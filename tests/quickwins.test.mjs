@@ -235,6 +235,7 @@ test("cheapest quote is the lowest chain price", () => {
 
 test("watch list stays on this phone and out of the share link", () => {
   const state = sanitizeState({
+    lines: [{ itemId: "milk", qty: 1, tier: "store" }],
     watch: [
       { itemId: "milk", tier: "store", priceAtStar: 2.85, lastSeenPrice: 2.5, storeAtStar: "aldi", lastSeenStore: "aldi", starredAt: "2026-12-01", asOfAtStar: "2026-10-18", sourceAtStar: "estimate" },
       { itemId: "milk", tier: "store", priceAtStar: 9 },

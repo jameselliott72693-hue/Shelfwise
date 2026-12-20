@@ -217,6 +217,11 @@ function remembered(key) {
   return ui.open[key] ? "open" : "";
 }
 
+function catalogOpenAttr() {
+  if (Object.prototype.hasOwnProperty.call(ui.open, "catalog")) return ui.open.catalog ? "open" : "";
+  return listIsEmpty() ? "open" : "";
+}
+
 function view(origin, result) {
   const watched = watchRows(origin);
   const drops = newDropCount(watched.map((row) => row.diff));
@@ -291,9 +296,25 @@ function tripBar(origin) {
   `;
 }
 
+function listIsEmpty() {
+  return !state.lines.length;
+}
+
+function emptyListPrompt(title, body) {
+  return `
+    <section class="card empty-state">
+      <div class="section-head">
+        <h2>${esc(title)}</h2>
+        <p>${esc(body)}</p>
+      </div>
+      <button type="button" class="button" data-action="panel" data-panel="list">Add items or load a preset</button>
+    </section>
+  `;
+}
+
 function rankPanel(origin, result) {
   return `
-    ${rankList(result)}
+    ${result.stores.length ? rankList(result) : emptyListPrompt("Ranking", "Nothing to rank yet. Add items from the catalog or load a preset, and Shelfwise will compare the eight chains.")}
     ${splitCard(result)}
     ${budgetCard(origin, result)}
     ${installCard()}
@@ -302,7 +323,7 @@ function rankPanel(origin, result) {
 
 function storesPanel(origin, result) {
   return `
-    ${detailCard(origin, result)}
+    ${result.stores.length ? detailCard(origin, result) : emptyListPrompt("Priced at a store", "Add items from the catalog or load a preset to price this list at each chain.")}
     ${editorCard(result)}
   `;
 }
@@ -323,7 +344,7 @@ function shopStore(result) {
 function shopCard(result) {
   const store = shopStore(result);
   if (!store) {
-    return `<section class="card" id="shop"><h2>In the store</h2><p>Add a few items and pick a store.</p></section>`;
+    return `<section class="card empty-state" id="shop"><h2>In the store</h2><p>Add items from the catalog or load a preset, then pick a store for the aisle checklist.</p><button type="button" class="button" data-action="panel" data-panel="list">Add items or load a preset</button></section>`;
   }
   const summary = cartSummary({
     lines: state.lines,
@@ -458,11 +479,20 @@ function settingsPanel(origin) {
 function winnerCard(origin, result) {
   const winner = result.winner;
   if (!winner) {
+    const empty = listIsEmpty();
     return `
       <article class="winner" id="results" aria-live="polite">
         <p class="eyebrow">Piedmont Triad</p>
-        <h2>No complete basket yet</h2>
-        <p>${result.stores.length ? "Every chain is missing at least one item at the brand you picked. Switch those lines to store brand, or edit a shelf price." : "Add a few items and Shelfwise will rank the eight chains."}</p>
+        <h2>${empty ? "Your list is empty" : "No complete basket yet"}</h2>
+        <p>${empty
+          ? "Add items from the catalog, or load a preset such as Family week. Shelfwise ranks the eight chains once the list has something to price."
+          : (result.stores.length ? "Every chain is missing at least one item at the brand you picked. Switch those lines to store brand, or edit a shelf price." : "Add items from the catalog or load a preset, and Shelfwise will rank the eight chains.")}</p>
+        ${empty ? `
+          <div class="save-row">
+            <button type="button" class="button winner-share" data-action="panel" data-panel="list">Add items or load a preset</button>
+            <button type="button" class="button winner-share" data-action="share">Share</button>
+          </div>
+        ` : ""}
         ${weightPills()}
       </article>
     `;
@@ -920,7 +950,9 @@ function listCard(result, watched, drops) {
     <section class="card" id="your-list">
       <div class="section-head">
         <h2>My list</h2>
-        <p>${presetId === "custom" ? "Custom list." : esc(preset.blurb)} Switching a preset replaces these lines. Already have keeps a pantry item off the trip total.</p>
+        <p>${listIsEmpty()
+          ? "Your list is empty. Add items from the catalog, or load a preset in one tap."
+          : `${presetId === "custom" ? "Custom list." : esc(preset.blurb)} Switching a preset replaces these lines. Already have keeps a pantry item off the trip total.`}</p>
       </div>
       <div class="bundle-row" role="group" aria-label="Family bundles">
         ${bundles.map((entry) => `
@@ -976,8 +1008,8 @@ function listCard(result, watched, drops) {
             `;
           }).join("")}
         </ul>
-      `) : `<p>${state.lines.length ? "No SNAP-eligible items on this list." : "Add a few items and Shelfwise will rank the eight chains."}</p>`}
-      <details class="fold" data-remember="catalog" ${remembered("catalog")}>
+      `) : `<p>${state.lines.length ? "No SNAP-eligible items on this list." : "The catalog is open below. Search or pick an aisle, then tap Add."}</p>`}
+      <details class="fold" data-remember="catalog" ${catalogOpenAttr()}>
         <summary>Add an item</summary>
         ${catalogBlock()}
       </details>
@@ -1124,6 +1156,7 @@ function editorCard(result) {
         Show the whole catalog, not just this list
       </label>
       <p class="hint">${edited ? `${edited} typed price${edited === 1 ? "" : "s"} saved on this device for ${esc(chain.name)}.` : "No typed prices for this store yet."} Use estimates again also clears receipt prices for this store. Community prices stay.</p>
+      ${listIsEmpty() && !state.editorAll ? `<p class="hint">This list is empty. Add items from the catalog or load a preset, or show the whole catalog to type a price.</p>` : ""}
       ${aisleBlocks("editor", groups, "price", (group) => `
         <div class="price-table" role="table" aria-label="${esc(group.aisle)} prices at ${esc(chain.name)}">
           <div class="price-row price-head" role="row">
@@ -1168,7 +1201,9 @@ function priceRow(storeId, entry, tier) {
 
 function feeCard(result) {
   const store = result.stores.find((entry) => entry.id === state.selectedStoreId) || result.winner || result.stores[0];
-  if (!store) return "";
+  if (!store) {
+    return emptyListPrompt("Pickup and delivery", "Add items from the catalog or load a preset to compare pickup and delivery fees.");
+  }
   const rows = deliveryRows(chainById[store.id], store.shelf, state.memberships, state.tip);
   const available = rows.filter((row) => row.available);
   const unavailable = rows.filter((row) => !row.available);
@@ -1893,7 +1928,9 @@ function shareModal() {
       <button type="button" class="share-dismiss" data-action="share-close" aria-label="Close share"></button>
       <div class="share-modal" role="dialog" aria-modal="true" aria-labelledby="share-title">
         <h2 id="share-title">Share this list</h2>
-        <p>No account. The link opens the same basket, quantities, tiers, and town on another phone. Typed prices stay on this one.</p>
+        <p>${listIsEmpty()
+          ? "This list is empty. You can still copy a link, or add items from the catalog or a preset first. Typed prices stay on this phone."
+          : "No account. The link opens the same basket, quantities, tiers, and town on another phone. Typed prices stay on this one."}</p>
         <div class="button-row">
           <button type="button" class="button" data-action="share-link">Copy link</button>
           <button type="button" class="button button-quiet" data-action="share-text">Copy aisle checklist</button>
