@@ -13,6 +13,8 @@
  * also has to be on, same as the other circular rows.
  */
 
+import { adCovers, adValidThrough } from "./prices.js";
+
 export const DEAL_AS_OF = "2026-12-16";
 export const DEAL_THROUGH = "2026-12-22";
 
@@ -169,4 +171,40 @@ const dealIndex = indexDeals(deals);
 
 export function dealFor(itemId, storeId, tier) {
   return dealIndex.get(dealKey(itemId, storeId, tier)) || null;
+}
+
+/**
+ * Freshness of the bundled loyalty and BOGO rows. quoteUnit ignores a row
+ * outside asOf–validThrough, so an expired week changes no prices. This
+ * summary is what the banner uses. It never invents a replacement circular.
+ */
+export function loyaltyFreshness(today, rows = deals) {
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(today || "") ? today : "";
+  let current = 0;
+  let expired = 0;
+  let upcoming = 0;
+  let lastValid = "";
+  let firstAsOf = "";
+  for (const deal of rows || []) {
+    if (!deal) continue;
+    const through = adValidThrough(deal);
+    if (through && (!lastValid || through > lastValid)) lastValid = through;
+    if (deal.asOf && (!firstAsOf || deal.asOf < firstAsOf)) firstAsOf = deal.asOf;
+    if (!iso) continue;
+    if (adCovers(deal, iso)) current += 1;
+    else if (through && iso > through) expired += 1;
+    else upcoming += 1;
+  }
+  const total = (rows || []).filter(Boolean).length;
+  return {
+    total,
+    current,
+    expired,
+    upcoming,
+    lastValid: lastValid || DEAL_THROUGH,
+    firstAsOf: firstAsOf || DEAL_AS_OF,
+    allExpired: total > 0 && current === 0 && expired === total,
+    anyExpired: expired > 0,
+    anyCurrent: current > 0,
+  };
 }

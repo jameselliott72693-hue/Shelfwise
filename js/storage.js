@@ -24,6 +24,8 @@ const TIERS = new Set(["store", "name", "premium"]);
 export const LIST_LIMIT = 80;
 const PRIORITIES = new Set(["price", "balanced", "quality"]);
 const TIPS = new Set(["none", "flat5", "pct10"]);
+const SHOP_MODES = new Set(["instore", "curbside", "delivery"]);
+const MEAL_IDS = new Set(["sandwiches", "tacos", "pasta", "sheetpan", "breakfast", "burgers"]);
 const LOYALTY_IDS = ["foodlion", "harristeeter", "lowes", "target", "lidl", "publix"];
 const MEMBER_IDS = ["walmartPlus", "instacartPlus", "dashPass", "uberOne", "shipt", "lowesToGo"];
 
@@ -45,6 +47,11 @@ export function defaultState() {
     installDismissed: false,
     budgetOn: false,
     budgetCap: 150,
+    shopMode: "instore",
+    timeValue: 12,
+    splitMinSave: 8,
+    mealIds: [],
+    householdCode: "",
     tip: "none",
     memberships: {
       walmartPlus: false,
@@ -310,6 +317,11 @@ export function sanitizeState(raw) {
     installDismissed: Boolean(raw.installDismissed),
     budgetOn: raw.budgetOn === true,
     budgetCap: cleanBudget(raw.budgetCap),
+    shopMode: SHOP_MODES.has(raw.shopMode) ? raw.shopMode : base.shopMode,
+    timeValue: cleanTimeValue(raw.timeValue),
+    splitMinSave: cleanSplitMin(raw.splitMinSave),
+    mealIds: cleanMealIds(raw.mealIds),
+    householdCode: cleanHouseholdCode(raw.householdCode),
     tip: TIPS.has(raw.tip) ? raw.tip : "none",
     memberships: Object.fromEntries(MEMBER_IDS.map((id) => [id, Boolean(raw.memberships?.[id])])),
     selectedStoreId: typeof raw.selectedStoreId === "string" ? raw.selectedStoreId : null,
@@ -350,6 +362,10 @@ export function exportBackup(state) {
       loyalty: clean.loyalty,
       budgetOn: clean.budgetOn,
       budgetCap: clean.budgetCap,
+      shopMode: clean.shopMode,
+      timeValue: clean.timeValue,
+      splitMinSave: clean.splitMinSave,
+      mealIds: clean.mealIds,
       drive: clean.drive,
       tip: clean.tip,
       memberships: clean.memberships,
@@ -374,6 +390,33 @@ function cleanBudget(value) {
   const number = Number(value);
   if (!Number.isFinite(number) || number <= 0 || number > 2000) return 150;
   return Math.round(number * 100) / 100;
+}
+
+function cleanTimeValue(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0 || number > 80) return 12;
+  return Math.round(number * 100) / 100;
+}
+
+function cleanSplitMin(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0 || number > 200) return 8;
+  return Math.round(number * 100) / 100;
+}
+
+function cleanMealIds(raw) {
+  if (!Array.isArray(raw)) return [];
+  const ids = [];
+  for (const id of raw) {
+    if (!MEAL_IDS.has(id) || ids.includes(id)) continue;
+    ids.push(id);
+  }
+  return ids;
+}
+
+function cleanHouseholdCode(value) {
+  const code = String(value || "").trim().toUpperCase();
+  return /^[A-Z0-9]{6,10}$/.test(code) ? code : "";
 }
 
 function numberOr(value, fallback) {
@@ -407,6 +450,11 @@ export function saveState(state) {
     installDismissed: Boolean(state.installDismissed),
     budgetOn: state.budgetOn === true,
     budgetCap: cleanBudget(state.budgetCap),
+    shopMode: SHOP_MODES.has(state.shopMode) ? state.shopMode : "instore",
+    timeValue: cleanTimeValue(state.timeValue),
+    splitMinSave: cleanSplitMin(state.splitMinSave),
+    mealIds: cleanMealIds(state.mealIds),
+    householdCode: cleanHouseholdCode(state.householdCode),
     tip: state.tip,
     memberships: state.memberships,
     selectedStoreId: state.selectedStoreId,

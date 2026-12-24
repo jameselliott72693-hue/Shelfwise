@@ -52,3 +52,15 @@ export function createInstacartLink({ title, lines, linkback }) {
     timeout: 12000,
   });
 }
+
+export function fetchSharedList(code) {
+  return request(`/list/${encodeURIComponent(code)}`);
+}
+
+export function saveSharedList(code, payload) {
+  return request(`/list/${encodeURIComponent(code)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
