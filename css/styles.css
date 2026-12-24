@@ -193,6 +193,7 @@ textarea { resize: vertical; }
   gap: 0.5rem;
   margin: 0.7rem 0 0;
 }
+.split4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .split3 div, .fee dl div { min-width: 0; }
 dt { font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase; color: inherit; opacity: 0.8; }
 dd { margin: 0.1rem 0 0; font-variant-numeric: tabular-nums; font-weight: 700; }
@@ -264,6 +265,56 @@ dd { margin: 0.1rem 0 0; font-variant-numeric: tabular-nums; font-weight: 700; }
 .badge-row { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 .line-price .badge-row { justify-content: flex-end; }
 .budget-row { margin-top: 0.8rem; }
+.mode-toggle {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.35rem;
+  margin-top: 0.55rem;
+}
+.mode-toggle button {
+  min-height: 44px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.mode-toggle button.is-on {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: white;
+}
+.notice {
+  margin: 0.55rem 0 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: 12px;
+  font-size: 0.92rem;
+  font-weight: 650;
+}
+.notice-expired { background: #F6D5CE; color: var(--terra-deep); }
+.budget-bar {
+  margin-top: 0.55rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.budget-bar p { margin: 0; display: flex; justify-content: space-between; gap: 0.5rem; }
+.budget-bar .hint { display: block; margin-top: 0.35rem; }
+.budget-track {
+  height: 10px;
+  margin-top: 0.4rem;
+  background: #E7DFD3;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.budget-track span { display: block; height: 100%; background: var(--teal-mid); }
+.budget-bar.is-over .budget-track span { background: var(--terra); }
+.tag-stock { background: #F8E7D2; color: #7A4510; }
+.meal-grid { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.6rem 0; }
+.meal-grid .chip { flex: 1 1 9rem; }
 .budget-swaps { list-style: none; margin: 0.6rem 0 0; padding: 0; }
 .budget-swaps li {
   display: flex;

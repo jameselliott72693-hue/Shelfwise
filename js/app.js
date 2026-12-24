@@ -5,15 +5,21 @@ import { PRICE_AS_OF_LABEL } from "../data/prices.js";
 import { FEE_NOTE, MEMBERSHIPS, deliveryRows } from "../data/fees.js";
 import { GAS_FALLBACK } from "../data/gas.js";
 import { scoreTrip, quoteUnit, budgetPlan, MODE_LABEL, QUALITY_RATE, qualityWord, SPLIT_MIN_SAVE } from "./calc.js";
+import { loyaltyFreshness } from "../data/deals.js";
+import { meals, mealById } from "../data/meals.js";
 import { money, miles, esc, priceAge, priceAgeSummary, tierLabel, listText, prettyDate } from "./format.js";
 import { cartKey, cartSummary } from "./shop.js";
+import { SHOP_MODES, doorRank, doorBreakeven } from "./door.js";
+import { budgetBar } from "./budget.js";
+import { stockUpQuote, stockUpLabel } from "./stock.js";
+import { mergeMealLines, addMealLines, haveKeysFromLines } from "./meals.js";
 import { aisleChecklist } from "./checklist.js";
 import { formatUnitPrice } from "./units.js";
 import { snapEligible, snapSubtotal } from "./snap.js";
 import { cheapestQuote, diffWatch, newDropCount } from "./watch.js";
-import { loadState, saveState, encodeShare, decodeShare, deviceSession, addLine, setLineTier, useStoreBrand, LIST_LIMIT, SCHEMA_VERSION, exportBackup, importBackup } from "./storage.js";
+import { loadState, saveState, encodeShare, decodeShare, deviceSession, addLine, setLineTier, useStoreBrand, LIST_LIMIT, SCHEMA_VERSION, exportBackup, importBackup, sanitizeState } from "./storage.js";
 import { effectiveGas } from "./gas.js";
-import { backendConfigured, fetchHealth, fetchGas, fetchPrices, submitPrices, createInstacartLink } from "./remote.js";
+import { backendConfigured, fetchHealth, fetchGas, fetchPrices, submitPrices, createInstacartLink, fetchSharedList, saveSharedList } from "./remote.js";
 import { parseReceiptText, suggestItems } from "./receipt.js";
 import { readReceiptImage } from "./ocr.js";
 import { registerServiceWorker, isStandalone, isIosSafari } from "./pwa.js";
@@ -54,6 +60,9 @@ if (shared) {
     memberships: shared.memberships,
     budgetOn: shared.budgetOn,
     budgetCap: shared.budgetCap,
+    shopMode: shared.shopMode || state.shopMode,
+    timeValue: shared.timeValue ?? state.timeValue,
+    splitMinSave: shared.splitMinSave ?? state.splitMinSave,
   };
 }
 
@@ -123,7 +132,29 @@ function tripOptions(origin) {
     townId: state.townId,
     today: localToday(),
     drive: { ...state.drive, gasPrice: gas.price },
+    splitMinSave: state.splitMinSave,
+    timeValue: state.timeValue,
   };
+}
+
+function doorOptions() {
+  return {
+    mode: state.shopMode || "instore",
+    memberships: state.memberships,
+    tip: state.tip,
+    timeValue: state.timeValue,
+  };
+}
+
+function rankedTrip(result) {
+  if (!result.stores.length || (state.shopMode || "instore") === "instore") {
+    return { result, door: null, winner: result.winner, runnerUp: result.runnerUp };
+  }
+  const door = doorRank(result.stores, doorOptions());
+  const winner = door.winner?.store || null;
+  const complete = door.rows.filter((row) => row.store.complete && row.quote.available);
+  const runnerUp = complete[1]?.store || null;
+  return { result, door, winner, runnerUp };
 }
 
 function persist() {
@@ -148,7 +179,7 @@ function render() {
   const answerScroll = document.querySelector(".stage-answer")?.scrollTop || 0;
   const origin = currentOrigin();
   const result = scoreTrip(tripOptions(origin));
-  app.innerHTML = view(origin, result);
+  app.innerHTML = view(origin, result, rankedTrip(result));
   const answer = document.querySelector(".stage-answer");
   if (answer) answer.scrollTop = answerScroll;
   if (activeId) {
@@ -222,7 +253,7 @@ function catalogOpenAttr() {
   return listIsEmpty() ? "open" : "";
 }
 
-function view(origin, result) {
+function view(origin, result, ranked) {
   const watched = watchRows(origin);
   const drops = newDropCount(watched.map((row) => row.diff));
   return `
@@ -231,13 +262,16 @@ function view(origin, result) {
     ${shareOpen ? shareModal(result) : ""}
     <div class="shell stage">
       <div class="stage-answer">
-        ${winnerCard(origin, result)}
+        ${winnerCard(origin, result, ranked)}
         ${tripBar(origin)}
+        ${modeToggle()}
+        ${loyaltyBanner()}
+        ${budgetBarCard(result, ranked)}
       </div>
       <div class="stage-main">
         ${tabBar(drops)}
-        <div class="panel" ${panelAttrs("rank")}>${ui.panel === "rank" ? rankPanel(origin, result) : ""}</div>
-        <div class="panel" ${panelAttrs("list")}>${ui.panel === "list" ? listCard(result, watched, drops) : ""}</div>
+        <div class="panel" ${panelAttrs("rank")}>${ui.panel === "rank" ? rankPanel(origin, result, ranked) : ""}</div>
+        <div class="panel" ${panelAttrs("list")}>${ui.panel === "list" ? listCard(result, watched, drops, ranked) : ""}</div>
         <div class="panel" ${panelAttrs("stores")}>${ui.panel === "stores" ? storesPanel(origin, result) : ""}</div>
         <div class="panel" ${panelAttrs("trip")}>${ui.panel === "trip" ? tripPanel(result) : ""}</div>
         <div class="panel" ${panelAttrs("scan")}>${ui.panel === "scan" ? receiptCard() : ""}</div>
@@ -312,12 +346,115 @@ function emptyListPrompt(title, body) {
   `;
 }
 
-function rankPanel(origin, result) {
+function rankPanel(origin, result, ranked) {
   return `
-    ${result.stores.length ? rankList(result) : emptyListPrompt("Ranking", "Nothing to rank yet. Add items from the catalog or load a preset, and Shelfwise will compare the eight chains.")}
+    ${result.stores.length ? rankList(result, ranked) : emptyListPrompt("Ranking", "Nothing to rank yet. Add items from the catalog or load a preset, and Shelfwise will compare the eight chains.")}
+    ${doorCard(result, ranked)}
     ${splitCard(result)}
     ${budgetCard(origin, result)}
     ${installCard()}
+  `;
+}
+
+function modeToggle() {
+  const mode = state.shopMode || "instore";
+  return `
+    <div class="mode-toggle" role="radiogroup" aria-label="Shopping mode">
+      ${SHOP_MODES.map((entry) => `
+        <button type="button" role="radio" aria-checked="${mode === entry.id}" class="${mode === entry.id ? "is-on" : ""}" data-action="shop-mode" data-mode="${entry.id}">${esc(entry.label)}</button>
+      `).join("")}
+    </div>
+  `;
+}
+
+function loyaltyBanner() {
+  const fresh = loyaltyFreshness(localToday());
+  if (!fresh.allExpired && !fresh.anyExpired) return "";
+  const when = prettyDate(fresh.lastValid);
+  const cardsOn = LOYALTY.some((card) => state.loyalty[card.id]);
+  if (fresh.allExpired) {
+    return `
+      <p class="notice notice-expired" role="status">
+        Loyalty and BOGO estimates ended ${esc(when)}. Toggling a card does not change a price until a new dated week is added. Shelfwise does not invent a current circular.
+        ${cardsOn ? "" : " Cards are off."}
+      </p>
+    `;
+  }
+  return `
+    <p class="notice notice-expired" role="status">
+      ${fresh.expired} loyalty row${fresh.expired === 1 ? "" : "s"} ended ${esc(when)} and ${fresh.expired === 1 ? "is" : "are"} left out of the total.
+    </p>
+  `;
+}
+
+function budgetBarCard(result, ranked) {
+  if (!state.budgetOn) return "";
+  const winner = ranked?.winner || result.winner;
+  if (!winner) return "";
+  const bar = budgetBar(winner.shelf, state.budgetCap, true);
+  if (!bar) return "";
+  return `
+    <div class="budget-bar ${bar.over ? "is-over" : ""}" role="meter" aria-valuemin="0" aria-valuemax="${bar.cap}" aria-valuenow="${bar.used}" aria-label="Trip budget">
+      <p><span>Budget</span><strong>${money(bar.used)} of ${money(bar.cap)}</strong></p>
+      <div class="budget-track" aria-hidden="true"><span style="width:${bar.fill}%"></span></div>
+      <p class="hint">${bar.over ? `${money(bar.gap)} over the ${money(bar.cap)} cap at ${esc(winner.name)}.` : `${money(bar.left)} left at ${esc(winner.name)}.`}</p>
+    </div>
+  `;
+}
+
+function doorCard(result, ranked) {
+  if (!result.winner) return "";
+  const mode = state.shopMode || "instore";
+  const focus = ranked?.winner || result.winner;
+  const compare = doorBreakeven(focus, { ...doorOptions(), mode: mode === "instore" ? "delivery" : mode });
+  const instore = doorBreakeven(result.winner, { ...doorOptions(), mode: "instore" });
+  const delivery = doorBreakeven(result.winner, { ...doorOptions(), mode: "delivery" });
+  const curbside = doorBreakeven(result.winner, { ...doorOptions(), mode: "curbside" });
+  const line = (label, pack) => {
+    if (!pack?.other?.available) return `<p class="hint">${esc(label)} is not in the Triad model for ${esc(result.winner.name)}.</p>`;
+    const delta = pack.delta;
+    const beat = delta < -0.009
+      ? `${esc(label)} beats driving by ${money(-delta)}.`
+      : delta > 0.009
+        ? `Driving beats ${esc(label).toLowerCase()} by ${money(delta)}.`
+        : `${esc(label)} and driving are even.`;
+    let gate = "";
+    if (pack.breakeven?.kind === "always") gate = `${label} beats driving at any cart size with these fees.`;
+    else if (pack.breakeven?.kind === "never") gate = `${label} does not beat driving at these fees.`;
+    else if (pack.breakeven?.kind === "below") gate = `${label} beats driving while the shelf stays under ${money(pack.breakeven.shelf)}.`;
+    else if (pack.breakeven?.kind === "even") gate = `${label} and driving cost the same before markup.`;
+    return `<p>${esc(beat)} ${esc(gate)}</p>`;
+  };
+  return `
+    <section class="card" id="door">
+      <div class="section-head">
+        <h2>Door to door</h2>
+        <p>In-store uses shelf, gas, and time. Curbside adds the pickup fee. Delivery uses each chain's fee, markup, service fee, and tip. Time is ${money(state.timeValue)} per hour.</p>
+      </div>
+      <div class="toolbar-row">
+        <label class="field field-compact">
+          <span>Time value, $ per hour</span>
+          <input id="time-value" inputmode="decimal" data-action="time-value" value="${esc(state.timeValue)}" aria-label="Dollars per hour for drive and shop time">
+        </label>
+        <label class="field">
+          <span>Tip</span>
+          <select id="door-tip" data-action="tip">
+            ${[["none", "No tip"], ["flat5", "$5"], ["pct10", "10%"]].map(([value, label]) => `<option value="${value}" ${state.tip === value ? "selected" : ""}>${label}</option>`).join("")}
+          </select>
+        </label>
+      </div>
+      ${line("Curbside", curbside)}
+      ${line("Delivery", delivery)}
+      ${mode !== "instore" && ranked?.door?.winner ? `<p class="hint">This ${esc(SHOP_MODES.find((entry) => entry.id === mode)?.label || mode)} rank uses ${esc(ranked.door.winner.quote.serviceName)} at ${esc(ranked.winner.name)} · ${money(ranked.door.winner.quote.total)} door to door.</p>` : ""}
+      ${compare?.other?.available ? `
+        <dl class="split3">
+          <div><dt>Food</dt><dd>${money(compare.other.food)}</dd></div>
+          <div><dt>Fees and tip</dt><dd>${money((compare.other.fee || 0) + (compare.other.service || 0) + (compare.other.tip || 0) + (compare.other.markup || 0))}</dd></div>
+          <div><dt>Gas and time</dt><dd>${money((compare.other.gas || 0) + (compare.other.time || 0))}</dd></div>
+        </dl>
+      ` : ""}
+      <p class="hint">Fee rows are published estimates, not a live checkout. Aldi and Lidl stay in-store only in this Triad model.</p>
+    </section>
   `;
 }
 
@@ -456,7 +593,8 @@ function settingsPanel(origin) {
             </label>
           `).join("")}
         </div>
-        <p class="hint">Food Lion MVP, Harris Teeter e-VIC, and Lowes Foods Fresh Rewards unlock that chain's member prices. NC Publix BOGO rings one item at half off. Harris Teeter BOGO needs two. A store-brand card estimate is still 5% off at Food Lion, Harris Teeter, Lowes Foods, Target, and Lidl. Publix has no percent-off card. Aldi and Walmart have no shelf card. Walmart+ is a delivery toggle under Trip. These rows are estimates for December 16–22, 2026, and they follow the weekly-ad switch.</p>
+        ${loyaltyBanner()}
+        <p class="hint">Food Lion MVP, Harris Teeter e-VIC, and Lowes Foods Fresh Rewards unlock that chain's member prices. NC Publix BOGO rings one item at half off. Harris Teeter BOGO needs two. A store-brand card estimate is still 5% off at Food Lion, Harris Teeter, Lowes Foods, Target, and Lidl. Publix has no percent-off card. Aldi and Walmart have no shelf card. Walmart+ is a delivery toggle under Trip. These rows are estimates for December 16–22, 2026, and they follow the weekly-ad switch. An expired week is left out of the total.</p>
       </details>
       <p class="hint">Shelf lines are Triad estimates as of ${esc(PRICE_AS_OF_LABEL)} unless a tag shows a weekly ad, a member deal, your receipt, a community price, or a price you typed. A price older than 14 days is shaded as stale. Typed prices have no date. An ad past its sale date is marked expired and left out of the total. Gas is the latest EIA weekly price on this phone. Fees are published estimates. Nothing is scraped.</p>
       <div class="backup">
@@ -476,8 +614,8 @@ function settingsPanel(origin) {
   `;
 }
 
-function winnerCard(origin, result) {
-  const winner = result.winner;
+function winnerCard(origin, result, ranked) {
+  const winner = ranked?.winner || result.winner;
   if (!winner) {
     const empty = listIsEmpty();
     return `
@@ -497,18 +635,26 @@ function winnerCard(origin, result) {
       </article>
     `;
   }
-  const runnerGap = result.runnerUp ? result.runnerUp.allIn - winner.allIn : null;
+  const doorWinner = ranked?.door?.winner;
+  const shownTotal = doorWinner ? doorWinner.quote.total : winner.allIn;
+  const runner = ranked?.runnerUp || result.runnerUp;
+  const runnerGap = runner
+    ? (doorWinner
+      ? (ranked.door.rows.find((row) => row.store.id === runner.id)?.quote.total ?? runner.allIn) - shownTotal
+      : runner.allIn - winner.allIn)
+    : null;
   const meta = storePriceMeta(winner);
-  const versus = result.runnerUp ? `vs ${result.runnerUp.name}` : "This store fills the list";
+  const versus = runner ? `vs ${runner.name}` : "This store fills the list";
+  const modeLabel = SHOP_MODES.find((entry) => entry.id === (state.shopMode || "instore"))?.label || "In-Store";
   return `
     <article class="winner" id="results" aria-live="polite">
       <p class="eyebrow">Piedmont Triad · ${esc(origin.label)}</p>
-      <p class="kicker">Best bang for the buck</p>
+      <p class="kicker">${state.shopMode && state.shopMode !== "instore" ? `${esc(modeLabel)} door to door` : "Best bang for the buck"}</p>
       <h2>${esc(winner.name)}</h2>
-      <p class="winner-total"><span class="sr-only">All-in total </span>${money(winner.allIn)}</p>
+      <p class="winner-total"><span class="sr-only">All-in total </span>${money(shownTotal)}</p>
       ${weightPills()}
       <div class="delta-row" aria-label="${esc(versus)}">
-        ${deltaChips(result).map((chip) => `
+        ${deltaChips(result, ranked).map((chip) => `
           <p class="delta-chip ${chip.good ? "is-good" : ""}">
             <span>${esc(chip.label)}</span>
             <strong>${esc(chip.text)}</strong>
@@ -518,7 +664,7 @@ function winnerCard(origin, result) {
       <p class="winner-note">${esc(versus)} · about ${miles(winner.distance.oneWay)} mi to ${esc(winner.nearest.city)}</p>
       <p class="winner-note">${agePill(meta.summary)} · SNAP-eligible subtotal ${money(meta.snap.total)}</p>
       <div class="save-row">
-        ${runnerGap != null ? `<p><strong>${money(runnerGap)}</strong> less all-in than ${esc(result.runnerUp.name)}</p>` : ""}
+        ${runnerGap != null ? `<p><strong>${money(runnerGap)}</strong> less all-in than ${esc(runner.name)}</p>` : ""}
         <button type="button" class="button winner-share" data-action="share">Share</button>
       </div>
     </article>
@@ -535,7 +681,31 @@ function weightPills() {
   `;
 }
 
-function deltaChips(result) {
+function deltaChips(result, ranked) {
+  const doorMode = ranked?.door && (state.shopMode || "instore") !== "instore";
+  if (doorMode && ranked.door.winner) {
+    const winnerQuote = ranked.door.winner.quote;
+    const runnerRow = ranked.runnerUp
+      ? ranked.door.rows.find((row) => row.store.id === ranked.runnerUp.id)
+      : null;
+    const parts = [
+      { key: "food", label: "Food", value: winnerQuote.food },
+      { key: "fees", label: "Fees", value: (winnerQuote.fee || 0) + (winnerQuote.service || 0) + (winnerQuote.tip || 0) + (winnerQuote.markup || 0) },
+      { key: "time", label: "Gas+time", value: (winnerQuote.gas || 0) + (winnerQuote.time || 0) },
+    ];
+    return parts.map((part) => {
+      if (!runnerRow?.quote?.available) return { key: part.key, label: part.label, text: money(part.value), good: false };
+      const other = part.key === "food"
+        ? runnerRow.quote.food
+        : part.key === "fees"
+          ? (runnerRow.quote.fee || 0) + (runnerRow.quote.service || 0) + (runnerRow.quote.tip || 0) + (runnerRow.quote.markup || 0)
+          : (runnerRow.quote.gas || 0) + (runnerRow.quote.time || 0);
+      const delta = other - part.value;
+      if (delta > 0.004) return { key: part.key, label: part.label, text: `${money(delta)} less`, good: true };
+      if (delta < -0.004) return { key: part.key, label: part.label, text: `${money(-delta)} more`, good: false };
+      return { key: part.key, label: part.label, text: "Even", good: false };
+    });
+  }
   const winner = result.winner;
   const other = result.runnerUp;
   return ["shelf", "drive", "quality"].map((key) => {
@@ -553,23 +723,38 @@ function signed(value) {
   return money(value);
 }
 
-function rankList(result) {
+function rankList(result, ranked) {
   if (!result.stores.length) return "";
-  const complete = result.stores.filter((store) => store.complete);
-  const min = complete[0]?.allIn ?? 0;
-  const max = complete[complete.length - 1]?.allIn ?? min;
+  const doorMode = ranked?.door && (state.shopMode || "instore") !== "instore";
+  const ordered = doorMode
+    ? ranked.door.rows.map((row) => row.store)
+    : result.stores;
+  const totals = ordered.map((store) => {
+    if (!doorMode) return store.complete ? store.allIn : null;
+    const quote = ranked.door.rows.find((row) => row.store.id === store.id)?.quote;
+    return store.complete && quote?.available ? quote.total : null;
+  }).filter((value) => value != null);
+  const min = totals[0] ?? 0;
+  const max = totals[totals.length - 1] ?? min;
   const span = max - min || 1;
-  const more = result.stores.length > RANK_PREVIEW;
+  const more = ordered.length > RANK_PREVIEW;
+  const winnerId = ranked?.winner?.id || result.winner?.id;
   return `
     <section>
       <div class="section-head">
         <h2>Stores</h2>
-        <p>${more && !ui.rankAll ? `Top ${RANK_PREVIEW} of ${result.stores.length}.` : "Bar length shows how close the all-in total is to the winner."} Tap a store to price the whole list there.</p>
+        <p>${more && !ui.rankAll ? `Top ${RANK_PREVIEW} of ${ordered.length}.` : "Bar length shows how close the total is to the winner."} Tap a store to price the whole list there.</p>
       </div>
       <ol class="ranks ${ui.rankAll ? "is-all" : ""}">
-        ${result.stores.map((store, index) => {
-          const selected = (state.selectedStoreId || result.winner?.id) === store.id;
-          const width = store.complete ? Math.round(8 + (1 - (store.allIn - min) / span) * 92) : 8;
+        ${ordered.map((store, index) => {
+          const selected = (state.selectedStoreId || winnerId) === store.id;
+          const quote = doorMode ? ranked.door.rows.find((row) => row.store.id === store.id)?.quote : null;
+          const total = doorMode ? (quote?.available ? quote.total : null) : (store.complete ? store.allIn : null);
+          const width = total != null ? Math.round(8 + (1 - (total - min) / span) * 92) : 8;
+          const moneyLabel = !store.complete ? "Partial" : (total == null ? "No pickup" : money(total));
+          const breakdown = doorMode && quote?.available
+            ? `Shelf ${money(store.shelf)} · Fees ${money((quote.fee || 0) + (quote.service || 0) + (quote.tip || 0) + (quote.markup || 0))} · Gas ${money(quote.gas)} · Time ${money(quote.time)}`
+            : `Shelf ${money(store.shelf)} · Drive ${money(store.drive)} · Quality ${money(store.quality)}`;
           return `
             <li class="${index >= RANK_PREVIEW ? "rank-extra" : ""}">
               <button type="button" class="rank-btn ${selected ? "is-selected" : ""} ${store.complete ? "" : "is-partial"}" data-action="select-store" data-store="${store.id}" aria-pressed="${selected}">
@@ -578,8 +763,8 @@ function rankList(result) {
                   <strong>${esc(store.name)}</strong>
                   <span>${store.complete ? `${esc(store.nearest.city)} · ${miles(store.distance.oneWay)} mi one way` : `Missing ${store.missing.length} item${store.missing.length === 1 ? "" : "s"}`}</span>
                 </span>
-                <span class="rank-money">${store.complete ? money(store.allIn) : "Partial"}</span>
-                <span class="rank-meta">Shelf ${money(store.shelf)} · Drive ${money(store.drive)} · Quality ${money(store.quality)}</span>
+                <span class="rank-money">${moneyLabel}</span>
+                <span class="rank-meta">${breakdown}</span>
                 <span class="rank-meta">${storeMetaLine(store)}</span>
                 <span class="bar ${index === 0 && store.complete ? "bar-lead" : ""}" aria-hidden="true"><span style="width:${width}%"></span></span>
               </button>
@@ -599,21 +784,27 @@ function splitCard(result) {
     return `<section class="card"><h2>Split trip</h2><p>No pair of these chains covers the list as two stops.</p></section>`;
   }
   const pairName = split.names.join(" + ");
+  const minSave = split.minSave ?? state.splitMinSave ?? SPLIT_MIN_SAVE;
   const lead = split.worthIt
-    ? `A second stop is worth it. ${pairName} beats ${result.winner.name} by ${money(split.net)} all-in.`
+    ? `A second stop is worth it. ${pairName} beats ${result.winner.name} by ${money(split.net)} after shelf, detour, and quality.`
     : split.net > 0
-      ? `${pairName} is only ${money(split.net)} cheaper all-in than ${result.winner.name}, under the ${money(SPLIT_MIN_SAVE)} line for a second stop.`
-      : `One stop is the better deal. ${pairName} is ${money(-split.net)} more all-in than ${result.winner.name}.`;
+      ? `${pairName} is only ${money(split.net)} cheaper after shelf, detour, and quality than ${result.winner.name}, under the ${money(minSave)} line for a second stop.`
+      : `One stop is the better deal. ${pairName} is ${money(-split.net)} more after shelf, detour, and quality than ${result.winner.name}.`;
   return `
     <details class="card print-open" data-remember="split" ${remembered("split")}>
       <summary><span class="aisle-name">Split trip</span><span class="aisle-meta">${split.worthIt ? "Worth a second stop" : "One stop is better"}</span></summary>
       <p>${esc(lead)}</p>
-      <dl class="split3">
+      <label class="field field-compact">
+        <span>Minimum savings for a second stop</span>
+        <input id="split-min" inputmode="decimal" data-action="split-min" value="${esc(state.splitMinSave)}" aria-label="Minimum split-trip savings in dollars">
+      </label>
+      <dl class="split3 split4">
         <div><dt>Shelf change</dt><dd>${signed(-split.shelfSave)}</dd></div>
-        <div><dt>Extra drive</dt><dd>${signed(split.extraDrive)}</dd></div>
+        <div><dt>Detour gas</dt><dd>${signed(split.extraDrive)}</dd></div>
+        <div><dt>Detour time</dt><dd>${signed(split.extraTime || 0)}</dd></div>
         <div><dt>Quality change</dt><dd>${signed(split.qualityDelta)}</dd></div>
       </dl>
-      <p class="hint">Shelf change is the pair's shelf minus ${esc(result.winner.name)}. Extra drive is two round trips instead of one. Quality change uses the same ${esc(MODE_LABEL[state.priority].toLowerCase())} weight. Net ${money(split.net)}.</p>
+      <p class="hint">The pair drives a loop: home, first store, second store, home. Extra gas and time are that loop minus the winner's round trip, plus one extra stop. Quality still uses the ${esc(MODE_LABEL[state.priority].toLowerCase())} weight. Net ${money(split.net)} after shelf, detour, and quality. A split is recommended only when net savings meet ${money(minSave)}.</p>
       <div class="split-groups">
         ${split.groups.map((group) => `
           <div>
@@ -698,7 +889,17 @@ function quoteBadges(row, today) {
     const when = prettyDate(row.expiredAd.asOf);
     badges.push(`<span class="tag tag-expired">Expired ad${when ? ` · ${esc(when)}` : ""}</span>`);
   }
+  if (row.expiredDeal) {
+    const when = prettyDate(row.expiredDeal.validThrough || row.expiredDeal.asOf);
+    badges.push(`<span class="tag tag-expired">Expired deal${when ? ` · ${esc(when)}` : ""}</span>`);
+  }
   return `<span class="badge-row">${badges.join("")}</span>`;
+}
+
+function stockBadge(itemId, storeId, tier, quote) {
+  const signal = stockUpQuote(quote, itemId, storeId, tier);
+  if (!signal) return "";
+  return `<span class="tag tag-stock">${esc(stockUpLabel(signal))}</span>`;
 }
 
 function agePill(age, title = "") {
@@ -935,7 +1136,7 @@ function aisleBlocks(prefix, groups, noun, bodyFor, printOpen = false, lazy = fa
   }).join("")}</div>`;
 }
 
-function listCard(result, watched, drops) {
+function listCard(result, watched, drops, ranked) {
   const presetId = matchingPreset();
   const preset = presetById[presetId];
   const store = activeStore(result);
@@ -973,6 +1174,8 @@ function listCard(result, watched, drops) {
       </label>
       <p class="hint">${SNAP_NOTE}</p>
       ${hidden ? `<p class="hint">${hidden} item${hidden === 1 ? "" : "s"} hidden. The rank still uses the full list.</p>` : ""}
+      ${budgetBarCard(result, ranked)}
+      ${mealPlanner()}
       ${store ? `<p class="hint">Category subtotals are the shelf at ${esc(store.name)}. Open a category to change quantity or brand tier.</p>` : ""}
       ${shown.length ? aisleBlocks("list", groups, "item", (group) => `
         <ul class="edit-lines">
@@ -987,8 +1190,9 @@ function listCard(result, watched, drops) {
                 ${watchButton(entry, row.tier)}
                 <div class="line-copy">
                   <strong>${esc(entry.name)}</strong> ${snapBadge(entry)}
+                  ${priced && store ? stockBadge(row.itemId, store.id, row.tier, { price: priced.unit, source: priced.source, expiredAd: priced.expiredAd, expiredDeal: priced.expiredDeal }) : ""}
                   <span class="hint">${esc(packageSize(entry, row.tier))}${unit ? ` · ${esc(unit)}` : ""}${row.have ? " · on hand" : ""}${priced?.dealLabel ? ` · ${esc(priced.dealLabel)}` : ""}</span>
-                  ${priced ? `<span class="badge-row">${agePill(priceAge(priced.source, priced.asOf, localToday()))}</span>` : ""}
+                  ${priced ? `<span class="badge-row">${agePill(priceAge(priced.source, priced.asOf, localToday()))}${priced.expiredDeal ? `<span class="tag tag-expired">Expired deal</span>` : ""}</span>` : ""}
                 </div>
                 <label class="qty">
                   <span class="sr-only">Quantity of ${esc(entry.name)}</span>
@@ -1018,6 +1222,38 @@ function listCard(result, watched, drops) {
   `;
 }
 
+function mealPlanner() {
+  const selected = state.mealIds || [];
+  const merged = mergeMealLines(selected, haveKeysFromLines(state.lines));
+  return `
+    <details class="fold" data-remember="meals" ${remembered("meals")}>
+      <summary>
+        <span class="aisle-name">Meal planner</span>
+        <span class="aisle-meta">${selected.length ? `${selected.length} dinner${selected.length === 1 ? "" : "s"}` : "5-person dinners"}</span>
+      </summary>
+      <p class="hint">Toggle the dinners for this week. Overlapping ingredients merge. Lines marked Already have stay off the add.</p>
+      <div class="meal-grid">
+        ${meals.map((meal) => {
+          const on = selected.includes(meal.id);
+          return `
+            <button type="button" class="chip ${on ? "is-on" : ""}" data-action="meal-toggle" data-meal="${esc(meal.id)}" aria-pressed="${on}">
+              ${esc(meal.name)}
+            </button>
+          `;
+        }).join("")}
+      </div>
+      ${selected.length ? `
+        <p class="hint">${merged.length} merged item${merged.length === 1 ? "" : "s"} for ${selected.map((id) => mealById[id]?.name).filter(Boolean).join(", ")}.</p>
+        <ul class="plain-list">
+          ${merged.slice(0, 8).map((line) => `<li>${line.qty} × ${esc(itemById[line.itemId]?.name || line.itemId)}</li>`).join("")}
+        </ul>
+        ${merged.length > 8 ? `<p class="hint">${merged.length - 8} more after the first eight.</p>` : ""}
+        <button type="button" class="button" data-action="meal-add" ${merged.length ? "" : "disabled"}>Add merged meals to the list</button>
+      ` : `<p class="hint">Pick at least one dinner to build a cart.</p>`}
+    </details>
+  `;
+}
+
 function watchCard(watched, drops) {
   const countLabel = watched.length ? `${watched.length} item${watched.length === 1 ? "" : "s"}` : "None";
   const dropLabel = drops ? ` · ${drops} new` : "";
@@ -1041,6 +1277,7 @@ function watchCard(watched, drops) {
                   <strong>${esc(item.name)}</strong> ${snapBadge(item)}
                   <span class="hint">${esc(tierLabel(entry.tier))} · ${esc(packageSize(item, entry.tier))}${unit ? ` · ${esc(unit)}` : ""}</span>
                   ${diff.badge ? `<span class="tag tag-drop">${esc(diff.badge)}</span>` : ""}
+                  ${current ? stockBadge(entry.itemId, current.storeId, entry.tier, current) : ""}
                   ${current ? `<span class="hint">${esc(current.storeName)} · ${money(current.price)}</span>` : `<span class="hint">No price at these chains for this brand.</span>`}
                   ${age ? `<span class="badge-row">${agePill(age, current?.source === "community" && current.n ? `${current.n} community reports` : "")}</span>` : ""}
                   ${since ? `<span class="hint">${esc(since)}</span>` : ""}
@@ -1616,11 +1853,40 @@ function onClick(event) {
     render();
   } else if (action === "share-text") {
     copyChecklist();
+  } else if (action === "share-house") {
+    startHouseholdShare();
+  } else if (action === "share-join") {
+    joinHouseholdShare();
   } else if (action === "weight") {
     if (!WEIGHTS.some((mode) => mode.id === button.dataset.priority)) return;
     state.priority = button.dataset.priority;
     persist();
     render();
+  } else if (action === "shop-mode") {
+    if (!SHOP_MODES.some((mode) => mode.id === button.dataset.mode)) return;
+    state.shopMode = button.dataset.mode;
+    persist();
+    render();
+  } else if (action === "meal-toggle") {
+    const id = button.dataset.meal;
+    if (!mealById[id]) return;
+    const next = new Set(state.mealIds || []);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    state.mealIds = [...next];
+    persist();
+    render();
+  } else if (action === "meal-add") {
+    const merged = mergeMealLines(state.mealIds || [], haveKeysFromLines(state.lines));
+    if (!merged.length) {
+      toast("Those dinners are already marked as on hand.");
+      return;
+    }
+    const result = addMealLines(state.lines, merged, LIST_LIMIT);
+    state.lines = result.lines;
+    persist();
+    render();
+    toast(`Added ${result.added + result.bumped} meal line${result.added + result.bumped === 1 ? "" : "s"} to the list.`);
   } else if (action === "have") {
     const line = state.lines[Number(button.dataset.index)];
     if (!line) return;
@@ -1764,7 +2030,7 @@ function onChange(event) {
     const file = input.files?.[0];
     input.value = "";
     if (file) readBackup(file);
-  } else if (action === "fix-price" || action === "override" || action === "drive" || action === "qty-input" || action === "pump" || action === "budget-cap") {
+  } else if (action === "fix-price" || action === "override" || action === "drive" || action === "qty-input" || action === "pump" || action === "budget-cap" || action === "time-value" || action === "split-min") {
     if (isPartialNumber(input.value)) {
       clearTimeout(renderTimer);
       return;
@@ -1845,7 +2111,7 @@ function onInput(event) {
     commitReceiptPrice(input);
     return;
   }
-  if (action === "fix-price" || action === "override" || action === "drive" || action === "qty-input" || action === "pump" || action === "budget-cap") {
+  if (action === "fix-price" || action === "override" || action === "drive" || action === "qty-input" || action === "pump" || action === "budget-cap" || action === "time-value" || action === "split-min") {
     if (isPartialNumber(input.value)) {
       clearTimeout(renderTimer);
       return;
@@ -1868,6 +2134,22 @@ function commitField(input) {
     const value = Number(raw);
     if (value <= 0 || value > 2000) return false;
     state.budgetCap = Math.round(value * 100) / 100;
+    return true;
+  }
+  if (input.dataset.action === "time-value") {
+    if (raw === "") return false;
+    if (!/^\d+(\.\d{1,2})?$/.test(raw)) return false;
+    const value = Number(raw);
+    if (value < 0 || value > 80) return false;
+    state.timeValue = Math.round(value * 100) / 100;
+    return true;
+  }
+  if (input.dataset.action === "split-min") {
+    if (raw === "") return false;
+    if (!/^\d+(\.\d{1,2})?$/.test(raw)) return false;
+    const value = Number(raw);
+    if (value < 0 || value > 200) return false;
+    state.splitMinSave = Math.round(value * 100) / 100;
     return true;
   }
   if (input.dataset.action === "pump") {
@@ -1935,6 +2217,13 @@ function shareModal() {
           <button type="button" class="button" data-action="share-link">Copy link</button>
           <button type="button" class="button button-quiet" data-action="share-text">Copy aisle checklist</button>
         </div>
+        ${backendConfigured() ? `
+          <p class="hint">A household code syncs this list through the price service. The #s= link still works with no backend.</p>
+          <div class="button-row">
+            <button type="button" class="button" data-action="share-house">${state.householdCode ? `Update code ${esc(state.householdCode)}` : "Create household code"}</button>
+            <button type="button" class="button button-quiet" data-action="share-join">Join a code</button>
+          </div>
+        ` : `<p class="hint">The share link works with no account. Live household sync needs the optional worker.</p>`}
         <button type="button" class="text-button" data-action="share-close">Close</button>
       </div>
     </div>
@@ -1990,6 +2279,10 @@ function readBackup(file) {
         loyalty: incoming.loyalty,
         budgetOn: incoming.budgetOn,
         budgetCap: incoming.budgetCap,
+        shopMode: incoming.shopMode,
+        timeValue: incoming.timeValue,
+        splitMinSave: incoming.splitMinSave,
+        mealIds: incoming.mealIds,
         drive: incoming.drive,
         tip: incoming.tip,
         memberships: incoming.memberships,
@@ -2003,6 +2296,58 @@ function readBackup(file) {
     }
   };
   reader.readAsText(file);
+}
+
+function newHouseholdCode() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((byte) => alphabet[byte % alphabet.length]).join("");
+}
+
+async function startHouseholdShare() {
+  if (!backendConfigured()) {
+    toast("Household sync needs the optional worker. The share link still works.");
+    return;
+  }
+  const code = state.householdCode || newHouseholdCode();
+  try {
+    await saveSharedList(code, { lines: state.lines, townId: state.townId });
+    state.householdCode = code;
+    persist();
+    shareOpen = false;
+    render();
+    toast(`Household code ${code} is saved. Another phone can join that code.`);
+  } catch {
+    toast("The household list didn't save. The share link still works.");
+  }
+}
+
+async function joinHouseholdShare() {
+  if (!backendConfigured()) {
+    toast("Household sync needs the optional worker. The share link still works.");
+    return;
+  }
+  const typed = window.prompt("Household code");
+  const code = String(typed || "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{6,10}$/.test(code)) {
+    toast("Enter the 6 to 10 character household code.");
+    return;
+  }
+  try {
+    const body = await fetchSharedList(code);
+    if (!Array.isArray(body.lines)) throw new Error("list");
+    const incoming = sanitizeState({ ...state, lines: body.lines, townId: body.townId || state.townId });
+    state.lines = incoming.lines;
+    state.townId = incoming.townId;
+    state.householdCode = code;
+    persist();
+    shareOpen = false;
+    render();
+    toast(`Joined household ${code}.`);
+  } catch {
+    toast("That household code was not found or has expired.");
+  }
 }
 
 async function shareList() {

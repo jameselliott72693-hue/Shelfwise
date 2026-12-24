@@ -46,7 +46,7 @@ The site is a progressive web app. `manifest.json` and `sw.js` are at the reposi
 
 - **Android Chrome:** the install card can call the browser install prompt. You can also use the browser menu and choose Install app or Add to Home screen.
 - **iPhone Safari:** tap Share, then Add to Home Screen. iOS does not offer a one-tap install prompt to the page.
-- After that, Shelfwise opens full screen and the service worker serves the shell and bundled data when the phone is offline. Icons, CSS, and JavaScript load from the cache and refresh in the background. HTML and every file under `data/` are checked on the network first, so a price edit reaches the phone on the next load. The cache name is `shelfwise-shell-v10`. The last list, pump price, receipt prices, and last community or EIA response stay in `localStorage`.
+- After that, Shelfwise opens full screen and the service worker serves the shell and bundled data when the phone is offline. Icons, CSS, and JavaScript load from the cache and refresh in the background. HTML and every file under `data/` are checked on the network first, so a price edit reaches the phone on the next load. The cache name is `shelfwise-shell-v11`. The last list, pump price, receipt prices, and last community or EIA response stay in `localStorage`.
 - If a page is still running the previous copy when a new service worker takes over, Shelfwise shows **An update is ready** and a Reload button. Relative paths keep that working under `/Shelfwise/`.
 
 ## GitHub Pages
@@ -131,7 +131,9 @@ Lowes Foods is based in Winston-Salem. The location list in `data/stores.js` is 
 - **Every shelf price** accepts a typed replacement, under **Edit shelf prices** on Stores. Only prices you change are stored on this device. **Use estimates again** clears typed prices and receipt prices for that store. Community medians remain.
 - Preset lists are a dropdown: family week, breakfasts, cookout, pantry, household, plus one-tap bundles **Family Usuals**, **Craft Sandwich Night for 5** (cost per serving), and **Pantry & Baby Restock**. **Already have** keeps a pantry line off the trip total. Lines are grouped by aisle. Add items from a collapsed catalog. Filter that catalog by aisle or brand, including Cheerios, Duke's, Tide, and Coca-Cola. Each line is store brand, name brand, or premium.
 - Weekly ad estimates are on by default and labeled with the circular date. Food Lion MVP, Harris Teeter e-VIC, Lowes Foods Fresh Rewards, Target Circle, and Lidl Plus unlock that chain's ad and, except where noted, take 5% off store brands. NC Publix BOGO is a separate toggle: one item rings at half off. Harris Teeter BOGO needs two. Member rows for December 16–22, 2026 live in `data/deals.js`. An ad outside its `validThrough` date is marked expired and left out of the total. A receipt or community price is used instead of the ad.
-- A split-trip card prices the list at two stores when the shelf savings beat the extra drive.
+- A split-trip card prices the list at two stores when the savings beat the detour gas and time by at least the shopper's minimum (default $8).
+- In-Store, Curbside, and Delivery compare the eight chains with published fees, markup, tip, gas, and a time value. An expired loyalty week shows the last valid date and does not invent a new circular.
+- A meal planner on List merges 5-person dinners onto the list. A budget bar and Stock-up badges stay on List and Rank.
 - **Send list to Instacart** uses the worker when a key is configured. DoorDash and Uber Eats cannot import an outside cart. Those buttons copy the list and open that service's search. **Download list** saves a text file. **Share** copies a link or a plain-text aisle checklist. The link puts the basket, quantities, tiers, town, and already-have marks in the URL hash. The checklist names the winning store and any budget-cap swaps. **Print** uses a print view. Edited prices, receipts, and community rows stay on the device and are not part of the link.
 - **In the store** is the top of the Trip tab: aisle groups, a large tap to check an item, a sticky in-cart total against the estimate and the budget cap, and **Fix price** to type that store's price in the aisle.
 - Pickup, delivery, and gas stay on the Trip tab. It compares store pickup, store delivery, Instacart, DoorDash, Uber Eats, and Shipt. Each available row splits food, app markup, the delivery or pickup fee, and the service fee, and links the source. The tip is a dropdown: none, $5, or 10%. Membership toggles sit in a disclosure: Walmart+, Instacart+, DashPass, Uber One, Shipt (also the Target Circle 360 same-day estimate), and Lowes To Go. Services that store does not offer are collapsed.
@@ -162,7 +164,7 @@ Quality is not a charge at the register. Each chain has a produce, meat, and oth
 
 A chain that does not sell a chosen brand is marked incomplete and ranked after chains that can fill the list. A receipt or a typed price for that line counts as carried.
 
-The split trip tries every pair. Each item goes to the store with the lower shelf-plus-quality cost. Drive is two separate round trips, not a loop. The card suggests the pair only when it beats the best single store by at least $1.50 after that extra drive.
+The split trip tries every pair. Each item goes to the store with the lower shelf-plus-quality cost. Drive is a loop: home, first store, second store, home. Extra time uses the shopper's dollars-per-hour value. The card suggests the pair only when it beats the best single store by at least the minimum savings (default $8) after that detour.
 
 ## Gas and fees
 
@@ -210,7 +212,7 @@ A receipt photo is decoded on the phone and then discarded with the review. It i
 npm test
 ```
 
-`tests/calc.test.mjs` covers the original rank, drive, and fee math. `tests/merge.test.mjs` covers price order, medians, gas choice, and the reviewed fees. `tests/input.test.mjs` covers unfinished decimals and Instacart link checks. `tests/receipt.test.mjs` covers receipt parsing. `tests/sprint.test.mjs` covers loyalty and BOGO math, the share-link round trip, already-have, in-store cart totals, and receipt disambiguation. `tests/storage.test.mjs` covers a blank first-load list, preset loads, shared URL lists, and saved-list persistence. `tests/worker.test.mjs` covers the worker's validation, rate limit, consent, CORS, EIA parsing, and Instacart call shape with a fake network.
+`tests/calc.test.mjs` covers the original rank, drive, and fee math. `tests/merge.test.mjs` covers price order, medians, gas choice, and the reviewed fees. `tests/input.test.mjs` covers unfinished decimals and Instacart link checks. `tests/receipt.test.mjs` covers receipt parsing. `tests/sprint.test.mjs` covers loyalty and BOGO math, the share-link round trip, already-have, in-store cart totals, and receipt disambiguation. `tests/storage.test.mjs` covers a blank first-load list, preset loads, shared URL lists, and saved-list persistence. `tests/worker.test.mjs` covers the worker's validation, rate limit, consent, CORS, EIA parsing, Instacart call shape, rate-limit pruning, and household list sync with a fake network. `tests/features.test.mjs` covers expired loyalty, door-to-door math, split-trip detours, the budget bar, stock-up badges, and meal merging.
 
 ## Files
 
@@ -228,6 +230,11 @@ npm test
 | `js/shop.js` | In-store cart totals |
 | `js/checklist.js` | Plain-text aisle checklist |
 | `data/deals.js` | Dated MVP, e-VIC, Fresh Rewards, and NC Publix BOGO rows |
+| `data/meals.js` | Five-person dinner templates |
+| `js/door.js` | In-store, curbside, and delivery door-to-door math |
+| `js/meals.js` | Meal merge and already-have skips |
+| `js/stock.js` | Stock-up radar against the shelf estimate |
+| `js/budget.js` | Trip budget bar |
 | `scripts/validate-data.mjs` | Catalog, size, and price-jump check |
 | `js/pool.js` | Community median, freshness, and report checks |
 | `js/gas.js` | EIA parsing and pump-versus-published gas |

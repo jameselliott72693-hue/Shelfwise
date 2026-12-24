@@ -1,6 +1,6 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
-import { handle, pricePoolFetch } from "../worker/src/index.js";
+import { handle, pricePoolFetch, pruneRateLimits } from "../worker/src/index.js";
 import { instacartLinkUrl } from "../js/links.js";
 
 const ORIGIN = "https://shelfwise.test";
@@ -22,11 +22,22 @@ function memoryKv(seed = {}) {
 function memoryStorage() {
   const map = new Map();
   return {
+    map,
     async get(key) {
       return map.has(key) ? map.get(key) : undefined;
     },
     async put(key, value) {
       map.set(key, value);
+    },
+    async delete(key) {
+      map.delete(key);
+    },
+    async list({ prefix } = {}) {
+      const out = new Map();
+      for (const [key, value] of map) {
+        if (!prefix || String(key).startsWith(prefix)) out.set(key, value);
+      }
+      return out;
     },
   };
 }
@@ -224,4 +235,56 @@ test("Instacart list creation stays on the official host and drops a foreign lin
   const missing = await handle(post("/instacart/list", { lines: [{ name: "Milk", quantity: 1 }] }), { ALLOWED_ORIGINS: ORIGIN });
   assert.equal(missing.status, 503);
 });
+});
+
+test("stale daily rate-limit keys are pruned from Durable Object storage", async () => {
+  const storage = memoryStorage();
+  await storage.put("reports", []);
+  await storage.put("rl:2026-12-20:aaaaaaaaaaaaaaaaaaaa", 4);
+  await storage.put("rl:2026-12-24:bbbbbbbbbbbbbbbbbbbb", 2);
+  await storage.put("list:KEEP12", { lines: [] });
+  const removed = await pruneRateLimits(storage, "2026-12-24");
+  assert.equal(removed, 1);
+  assert.equal(await storage.get("rl:2026-12-20:aaaaaaaaaaaaaaaaaaaa"), undefined);
+  assert.equal(await storage.get("rl:2026-12-24:bbbbbbbbbbbbbbbbbbbb"), 2);
+  assert.ok(await storage.get("list:KEEP12"));
+});
+
+test("household shared lists validate, round-trip, and expire", async () => {
+  const env = baseEnv();
+  const bad = await handle(new Request("https://shelfwise.test/list/no", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Origin: ORIGIN },
+    body: JSON.stringify({ lines: [{ itemId: "milk", qty: 1, tier: "store" }] }),
+  }), env);
+  assert.equal(bad.status, 404);
+  const invalid = await handle(new Request("https://shelfwise.test/list/HOUSE1", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Origin: ORIGIN },
+    body: JSON.stringify({ lines: [{ itemId: "milk", qty: 0, tier: "store" }] }),
+  }), env);
+  assert.equal(invalid.status, 400);
+  const saved = await handle(new Request("https://shelfwise.test/list/HOUSE1", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Origin: ORIGIN },
+    body: JSON.stringify({
+      townId: "greensboro",
+      lines: [{ itemId: "milk", qty: 2, tier: "store" }, { itemId: "bread", qty: 1, tier: "store", have: true }],
+    }),
+  }), env);
+  assert.equal(saved.status, 200);
+  const body = await saved.json();
+  assert.equal(body.code, "HOUSE1");
+  assert.equal(body.lines[0].qty, 2);
+  const loaded = await handle(new Request("https://shelfwise.test/list/house1", {
+    headers: { Origin: ORIGIN },
+  }), env);
+  assert.equal(loaded.status, 200);
+  const list = await loaded.json();
+  assert.equal(list.townId, "greensboro");
+  assert.equal(list.lines[1].have, true);
+  const missing = await handle(new Request("https://shelfwise.test/list/NONE99", {
+    headers: { Origin: ORIGIN },
+  }), env);
+  assert.equal(missing.status, 404);
 });

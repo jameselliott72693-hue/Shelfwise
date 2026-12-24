@@ -20,6 +20,9 @@ import {
 
 const GAS_TTL_MS = 6 * 60 * 60 * 1000;
 const INSTACART_HOSTS = new Set(["connect.instacart.com", "connect.dev.instacart.tools"]);
+const LIST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const LIST_CODE = /^[A-Z0-9]{6,10}$/;
+const LIST_TIERS = new Set(["store", "name", "premium"]);
 const locks = new WeakMap();
 
 export default {
@@ -60,6 +63,10 @@ async function route(request, env) {
   if (request.method === "GET" && path === "/prices") return prices(request, env);
   if (request.method === "POST" && path === "/prices") return savePrices(request, env);
   if (request.method === "POST" && path === "/instacart/list") return instacartList(request, env);
+  const listMatch = /^\/list\/([A-Za-z0-9]{6,10})$/.exec(path);
+  if (listMatch && (request.method === "GET" || request.method === "PUT")) {
+    return sharedList(request, env, listMatch[1].toUpperCase());
+  }
   return json({ error: "not_found" }, 404, request, env);
 }
 
@@ -161,26 +168,127 @@ async function poolSend(env, method, payload) {
   return { ok: response.ok, status: response.status, reports: body.reports || [] };
 }
 
+async function sharedList(request, env, code) {
+  if (!env.POOL) return json({ error: "pool_unconfigured" }, 503, request, env);
+  if (!LIST_CODE.test(code)) return json({ error: "code" }, 400, request, env);
+  if (request.method === "GET") {
+    const stored = await poolListSend(env, "GET", code);
+    if (stored.status === 404) return json({ error: "not_found" }, 404, request, env);
+    if (!stored.ok) return json({ error: "pool" }, 502, request, env);
+    return json(stored.body, 200, request, env);
+  }
+  const body = await readBody(request, env);
+  if (!body.ok) return body.response;
+  const cleaned = validateSharedList(body.value);
+  if (!cleaned.ok) return json({ error: cleaned.error }, 400, request, env);
+  const stored = await poolListSend(env, "PUT", code, cleaned.list);
+  if (!stored.ok) return json({ error: "pool" }, 502, request, env);
+  return json(stored.body, 200, request, env);
+}
+
+async function poolListSend(env, method, code, payload) {
+  const stub = env.POOL.get(env.POOL.idFromName("shelfwise"));
+  const response = await stub.fetch(`https://pool.internal/list/${code}`, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: method === "GET" ? undefined : JSON.stringify(payload || {}),
+  });
+  const body = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, body };
+}
+
+export function validateSharedList(raw) {
+  if (!raw || typeof raw !== "object") return { ok: false, error: "list" };
+  const incoming = raw.lines;
+  if (!Array.isArray(incoming) || incoming.length > 80) return { ok: false, error: "lines" };
+  const lines = [];
+  for (const line of incoming) {
+    const itemId = String(line?.itemId || "").slice(0, 40);
+    const tier = line?.tier;
+    const qty = Math.round(Number(line?.qty));
+    if (!/^[a-z][a-z0-9]{0,39}$/.test(itemId) || !LIST_TIERS.has(tier)) return { ok: false, error: "line" };
+    if (!Number.isFinite(qty) || qty < 1 || qty > 99) return { ok: false, error: "qty" };
+    lines.push({ itemId, qty, tier, ...(line?.have === true ? { have: true } : {}) });
+  }
+  const townId = typeof raw.townId === "string" ? raw.townId.slice(0, 40) : "";
+  return { ok: true, list: { lines, townId } };
+}
+
+export async function pruneRateLimits(storage, today) {
+  if (!storage || typeof storage.list !== "function" || typeof storage.delete !== "function") return 0;
+  const day = String(today || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return 0;
+  const listed = await storage.list({ prefix: "rl:" });
+  const keys = listed instanceof Map ? [...listed.keys()] : Object.keys(listed || {});
+  let removed = 0;
+  for (const key of keys) {
+    const stamp = String(key).startsWith("rl:") ? String(key).slice(3, 13) : "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(stamp) && stamp < day) {
+      await storage.delete(key);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
 export async function pricePoolFetch(request, storage) {
   return withLock(storage, async () => {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/$/, "") || "/";
+    const listMatch = /^\/list\/([A-Z0-9]{6,10})$/.exec(path);
+    if (listMatch) return poolListFetch(request, storage, listMatch[1]);
+
+    const today = utcDay();
+    await pruneRateLimits(storage, today);
+
     if (request.method === "GET") {
       const reports = (await storage.get("reports")) || [];
       return Response.json({ reports });
     }
     const body = await request.json();
     const incoming = Array.isArray(body.reports) ? body.reports : [];
-    const today = String(body.today || new Date().toISOString().slice(0, 10));
+    const reportDay = String(body.today || today);
     const rateKey = `rl:${body.rateKey || "anon"}`;
     const count = Number(await storage.get(rateKey)) || 0;
     if (!withinDailyLimit(count, incoming.length, body.limit || DAILY_REPORT_LIMIT)) {
       return Response.json({ error: "rate_limit" }, { status: 429 });
     }
     const existing = (await storage.get("reports")) || [];
-    const reports = trimReports([...existing, ...incoming], today);
+    const reports = trimReports([...existing, ...incoming], reportDay);
     await storage.put("reports", reports);
     await storage.put(rateKey, count + incoming.length);
     return Response.json({ reports, saved: incoming.length });
   });
+}
+
+async function poolListFetch(request, storage, code) {
+  const key = `list:${code}`;
+  const now = Date.now();
+  if (request.method === "GET") {
+    const saved = await storage.get(key);
+    if (!saved || (saved.expiresAt && saved.expiresAt < now)) {
+      if (saved && typeof storage.delete === "function") await storage.delete(key);
+      return Response.json({ error: "not_found" }, { status: 404 });
+    }
+    return Response.json({
+      code,
+      lines: saved.lines || [],
+      townId: saved.townId || "",
+      updatedAt: saved.updatedAt || "",
+      expiresAt: saved.expiresAt || 0,
+    });
+  }
+  if (request.method !== "PUT") return Response.json({ error: "method" }, { status: 405 });
+  const body = await request.json().catch(() => ({}));
+  const cleaned = validateSharedList(body);
+  if (!cleaned.ok) return Response.json({ error: cleaned.error }, { status: 400 });
+  const payload = {
+    ...cleaned.list,
+    updatedAt: new Date(now).toISOString(),
+    expiresAt: now + LIST_TTL_MS,
+  };
+  await storage.put(key, payload);
+  return Response.json({ code, ...payload });
 }
 
 function withLock(storage, fn) {
@@ -305,7 +413,7 @@ export function originDecision(request, env = {}) {
 
 function corsHeaders(cors) {
   const headers = {
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Accept",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",

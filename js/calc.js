@@ -19,9 +19,12 @@ import { linePay } from "./loyalty.js";
 export const QUALITY_RATE = 0.09;
 export const QUALITY_WEIGHT = { price: 0, balanced: 1, quality: 2 };
 export const CARD_RATE = 0.05;
-export const SPLIT_MIN_SAVE = 1.5;
+export const SPLIT_MIN_SAVE = 8;
 export const AD_FRESH_DAYS = 7;
 export const BUDGET_SWAP_LIMIT = 5;
+export const DRIVE_MPH = 28;
+export const EXTRA_STOP_MINUTES = 12;
+export const DEFAULT_TIME_VALUE = 12;
 
 export const MODE_LABEL = {
   price: "Cheapest",
@@ -149,9 +152,20 @@ export function quoteUnit(itemId, storeId, tier, options) {
 }
 
 function applyDeal(quoted, itemId, storeId, tier, options, today, regular) {
-  if (options.weeklyAds === false) return quoted;
   const deal = dealFor(itemId, storeId, tier);
-  if (!deal || !adCovers(deal, today)) return quoted;
+  if (!deal) return quoted;
+  if (options.weeklyAds === false) return quoted;
+  if (!adCovers(deal, today)) {
+    const through = adValidThrough(deal);
+    if (through && today > through) {
+      quoted.expiredDeal = {
+        asOf: deal.asOf || null,
+        validThrough: through,
+        label: deal.label || "Member deal",
+      };
+    }
+    return quoted;
+  }
   const chain = chainById[storeId];
   if (deal.loyalty && !memberOn(chain, options.loyalty)) return quoted;
 
@@ -300,6 +314,7 @@ function scoreChain(chain, lines, options, origin, quoted) {
       source,
       asOf: quote.asOf || null,
       expiredAd: quote.expiredAd || null,
+      expiredDeal: quote.expiredDeal || null,
       n: quote.n || 0,
       dealLabel: quote.deal?.label || "",
       lineShelf,
@@ -342,7 +357,24 @@ function assignCost(quote, qty, chain, department, weight) {
   return { shelf, quality, score: shelf + quality };
 }
 
-function scorePair(left, right, lines, options, tripsById, table) {
+function loopMiles(origin, leftPlace, rightPlace, roadFactor) {
+  const factor = clamp(roadFactor, 1, 2.5, 1.3);
+  const homeLeft = haversineMiles(origin.lat, origin.lng, leftPlace.lat, leftPlace.lng) * factor;
+  const homeRight = haversineMiles(origin.lat, origin.lng, rightPlace.lat, rightPlace.lng) * factor;
+  const between = haversineMiles(leftPlace.lat, leftPlace.lng, rightPlace.lat, rightPlace.lng) * factor;
+  return homeLeft + between + homeRight;
+}
+
+function timeValueOf(options) {
+  return clamp(options.timeValue, 0, 80, DEFAULT_TIME_VALUE);
+}
+
+function minutesCost(miles, extraMinutes, options) {
+  const driveMin = (Math.max(0, miles) / DRIVE_MPH) * 60;
+  return round2(((driveMin + extraMinutes) / 60) * timeValueOf(options));
+}
+
+function scorePair(left, right, lines, options, tripsById, table, origin) {
   const weight = QUALITY_WEIGHT[options.priority] ?? 1;
   const leftTrip = tripsById[left.id];
   const rightTrip = tripsById[right.id];
@@ -388,10 +420,14 @@ function scorePair(left, right, lines, options, tripsById, table) {
 
   if (groups[left.id].length === 0 || groups[right.id].length === 0) return null;
 
-  const drive = round2(leftTrip.fuel + rightTrip.fuel);
+  const loop = origin
+    ? loopMiles(origin, leftTrip.nearest, rightTrip.nearest, options.drive.roadFactor)
+    : leftTrip.distance.roundTrip + rightTrip.distance.roundTrip;
+  const drive = round2(fuelCost(loop, options.drive));
+  const time = minutesCost(loop, EXTRA_STOP_MINUTES, options);
   const shelf = fromCents(shelfCents);
   const quality = fromCents(qualityCents);
-  const allIn = fromCents(cents(shelf) + cents(drive) + cents(quality));
+  const allIn = fromCents(cents(shelf) + cents(drive) + cents(quality) + cents(time));
 
   return {
     ids: [left.id, right.id],
@@ -402,16 +438,18 @@ function scorePair(left, right, lines, options, tripsById, table) {
     ],
     shelf,
     drive,
+    loopMiles: round2(loop),
+    time,
     quality,
     allIn,
   };
 }
 
-function bestSplit(lines, options, tripsById, table) {
+function bestSplit(lines, options, tripsById, table, origin) {
   let best = null;
   for (let i = 0; i < chains.length; i += 1) {
     for (let j = i + 1; j < chains.length; j += 1) {
-      const pair = scorePair(chains[i], chains[j], lines, options, tripsById, table);
+      const pair = scorePair(chains[i], chains[j], lines, options, tripsById, table, origin);
       if (!pair) continue;
       if (!best || pair.allIn < best.allIn) best = pair;
     }
@@ -443,18 +481,24 @@ export function scoreTrip(options) {
   const winner = complete[0] || null;
   const runnerUp = complete[1] || null;
   const priciest = complete.length ? complete[complete.length - 1] : null;
-  const pair = lines.length ? bestSplit(lines, options, tripsById, table) : null;
+  const pair = lines.length ? bestSplit(lines, options, tripsById, table, origin) : null;
+  const minSave = clamp(options.splitMinSave, 0, 200, SPLIT_MIN_SAVE);
 
   let split = null;
   if (pair && winner) {
-    const net = fromCents(cents(winner.allIn) - cents(pair.allIn));
+    const winnerTime = minutesCost(winner.distance.roundTrip, 0, options);
+    const winnerAllIn = fromCents(cents(winner.allIn) + cents(winnerTime));
+    const net = fromCents(cents(winnerAllIn) - cents(pair.allIn));
     split = {
       ...pair,
       net,
-      worthIt: net >= SPLIT_MIN_SAVE,
+      minSave,
+      worthIt: net + 0.001 >= minSave,
       shelfSave: fromCents(cents(winner.shelf) - cents(pair.shelf)),
       extraDrive: fromCents(cents(pair.drive) - cents(winner.drive)),
+      extraTime: fromCents(cents(pair.time) - cents(winnerTime)),
       qualityDelta: fromCents(cents(pair.quality) - cents(winner.quality)),
+      winnerTime,
     };
   }
 
